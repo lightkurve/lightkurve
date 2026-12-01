@@ -2054,6 +2054,45 @@ def test_support_non_numeric_columns():
     assert_array_equal(lc_copy["col1"], lc["col1"])
 
 
+def test_remove_required_column():
+    lc = LightCurve(time=[1, 2], flux=[3, 4], flux_err=[0.1, 0.2])
+    lc["quality"] = [0, 0]
+    columns = lc.colnames
+
+    with pytest.raises(ValueError) as error:
+        lc.remove_column("flux_err")
+    assert lc.colnames == columns
+    assert "Cannot remove required column" in str(error.value)
+    assert "flux_err" in str(error.value)
+
+    with pytest.raises(ValueError, match="Cannot remove required column.*flux_err"):
+        lc.remove_columns(c for c in ("quality", "flux_err"))
+    assert lc.colnames == columns
+    assert_array_equal(lc.flux_err.value, [0.1, 0.2])
+
+    with pytest.raises(ValueError, match="Cannot remove required column.*flux_err"):
+        del lc["flux_err"]
+    assert lc.colnames == columns
+
+    with pytest.raises(ValueError, match="Cannot remove required column.*flux_err"):
+        lc.keep_columns(["time", "flux"])
+    assert lc.colnames == columns
+
+    with pytest.raises(KeyError):
+        lc.remove_columns(["quality", "nonexistent"])
+    assert lc.colnames == columns
+
+    # Relaxed empty LightCurve still permits removing columns before all required columns exist
+    empty_lc = LightCurve()
+    empty_lc["time"] = [1, 2]
+    empty_lc["flux"] = [3, 4]
+    empty_lc.remove_column("flux")
+    assert empty_lc.colnames == ["time"]
+
+    lc.remove_column("quality")
+    assert lc.colnames == ["time", "flux", "flux_err"]
+
+
 def test_select_columns_as_lightcurve():
     """Select a subset of columns as a lightcurve object. #1194 """
     lc = LightCurve(time=np.arange(0, 12))

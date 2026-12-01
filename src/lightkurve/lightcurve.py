@@ -487,6 +487,37 @@ class LightCurve(TimeSeries):
         self._required_columns_relax = False
         self._check_required_columns()
 
+    def remove_columns(self, names):
+        """Remove one or more columns while preserving required columns."""
+        names = [names] if isinstance(names, str) else list(names)
+        if self._required_columns_enabled and not self._required_columns_relax:
+            required = sorted(
+                set(self._required_columns or ())
+                .intersection(names)
+                .intersection(self.colnames)
+            )
+            if required:
+                raise ValueError(
+                    f"Cannot remove required columns: {', '.join(required)}"
+                )
+        super().remove_columns(names)
+
+    def keep_columns(self, names):
+        """Keep only the specified columns while preserving required columns."""
+        names = [names] if isinstance(names, str) else list(names)
+        if self._required_columns_enabled and not self._required_columns_relax:
+            keep = set(names)
+            required = sorted(
+                c
+                for c in (self._required_columns or ())
+                if c in self.colnames and c not in keep
+            )
+            if required:
+                raise ValueError(
+                    f"Cannot remove required columns: {', '.join(required)}"
+                )
+        super().keep_columns(names)
+
     def __getattr__(self, name, **kwargs):
         """Expose all columns and meta keywords as attributes."""
         if name in self.__dict__:
