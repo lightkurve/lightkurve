@@ -2957,7 +2957,7 @@ class LightCurve(TimeSeries):
 
             ax.set_xlabel("Phase")
             ax.set_ylabel("Cycle")
-            ax.set_ylim(cyc.max(), 0)
+            ax.set_ylim(cycs[-1], cycs[0])
             ax.set_title(self.meta.get("LABEL"))
             a = cyc.max() * 0.1 / 12.0
             b = (cyc.max() - cyc.min()) / (bs.max() - bs.min())

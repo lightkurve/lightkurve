@@ -1540,6 +1540,15 @@ def test_river():
         plt.close()
 
 
+def test_river_shows_final_cycle():
+    lc = TessLightCurve(time=np.arange(100, 116), flux=np.ones(16))
+    ax = lc.fold(period=10, epoch_time=100).plot_river()
+    limits = ax.get_ylim()
+    plt.close(ax.figure)
+
+    assert limits == (2, 0)
+
+
 def test_bin_issue705():
     """Regression test for #705: binning failed."""
     lc = TessLightCurve(time=np.arange(50), flux=np.ones(50), quality=np.zeros(50))
