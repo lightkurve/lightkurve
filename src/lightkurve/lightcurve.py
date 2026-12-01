@@ -954,6 +954,8 @@ class LightCurve(TimeSeries):
         """Removes the low frequency trend using scipy's Savitzky-Golay filter.
 
         This method wraps `scipy.signal.savgol_filter`.
+        If only one point is available for interpolation, it defines a constant
+        trend. If no points are available, the trend is NaN.
 
         Parameters
         ----------
@@ -1000,9 +1002,10 @@ class LightCurve(TimeSeries):
             mask = deepcopy(~mask)
         # Add NaNs & outliers to the mask
         extra_mask = np.isfinite(self.flux)
-        extra_mask &= np.nan_to_num(np.abs(self.flux - np.nanmedian(self.flux))) <= (
-            np.nanstd(self.flux) * sigma
-        )
+        if extra_mask.any():
+            extra_mask &= np.nan_to_num(np.abs(self.flux - np.nanmedian(self.flux))) <= (
+                np.nanstd(self.flux) * sigma
+            )
         # In astropy>=5.0, extra_mask is a masked array
         if hasattr(extra_mask, "mask"):
             mask &= extra_mask.filled(False)
@@ -1010,6 +1013,9 @@ class LightCurve(TimeSeries):
             mask &= extra_mask
 
         for iter in np.arange(0, niters):
+            if not mask.any():
+                trend_signal = Quantity(np.full(len(self), np.nan), self.flux.unit)
+                break
             if break_tolerance is None:
                 break_tolerance = np.nan
             if polyorder >= window_length:
@@ -1050,17 +1056,17 @@ class LightCurve(TimeSeries):
                 np.nanstd(self.flux[mask] - trend_signal) * sigma
                 + Quantity(1e-14, self.flux.unit)
             )
-            f = interp1d(
-                self.time.value[mask][mask1],
-                trend_signal[mask1],
-                fill_value="extrapolate",
-            )
-            trend_signal = Quantity(f(self.time.value), self.flux.unit)
             # In astropy>=5.0, mask1 is a masked array
             if hasattr(mask1, "mask"):
-                mask[mask] &= mask1.filled(False)
-            else:  # support astropy<5.0
-                mask[mask] &= mask1
+                mask1 = mask1.filled(False)
+            trend_points = trend_signal.value[mask1]
+            mask[mask] &= mask1
+            if len(trend_points) < 2:
+                constant = trend_points[0] if len(trend_points) else np.nan
+                trend_signal = Quantity(np.full(len(self), constant), self.flux.unit)
+                break
+            f = interp1d(self.time.value[mask], trend_points, fill_value="extrapolate")
+            trend_signal = Quantity(f(self.time.value), self.flux.unit)
 
         flatten_lc = self.copy()
         with warnings.catch_warnings():
