@@ -1294,6 +1294,17 @@ def test_flatten_with_nans():
     assert np.isfinite(flat_lc.flux_err).sum() == 3
 
 
+@pytest.mark.parametrize("valid_flux, expected_flat_flux", [(np.nan, np.nan), (2, 1)])
+def test_flatten_with_fewer_than_two_valid_fluxes(valid_flux, expected_flat_flux):
+    unit = u.electron / u.s
+    lc = LightCurve(time=[1, 2, 3], flux=[np.nan, valid_flux, np.nan] * unit)
+
+    flat_lc, trend_lc = lc.flatten(return_trend=True)
+
+    assert_allclose(flat_lc.flux, [np.nan, expected_flat_flux, np.nan])
+    assert_allclose(trend_lc.flux.to_value(unit), [valid_flux] * 3)
+
+
 def test_flatten_robustness():
     """Test various special cases for flatten()."""
     # flatten should work with integer fluxes
