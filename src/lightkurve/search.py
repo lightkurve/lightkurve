@@ -73,6 +73,69 @@ class SearchError(Exception):
     pass
 
 
+_TESSCUT_SECTOR_NAME = re.compile(r"^tess-s\d{4}-\d+-\d+$", re.IGNORECASE)
+
+
+def _tesscut_sector_name(value):
+    """Return a ``tess-sNNNN-camera-ccd`` name, or None."""
+    if value is None:
+        return None
+    try:
+        if np.ma.is_masked(value):
+            return None
+    except (TypeError, AttributeError):
+        pass
+    text = str(value).strip()
+    if _TESSCUT_SECTOR_NAME.match(text):
+        return text
+    return None
+
+
+def _choose_tesscut_sector_name(sector_rows, requested):
+    """Pick the camera/CCD cutout for one sector.
+
+    ``requested`` is the MAST ``obs_id`` of the FFI the target center falls on.
+    When that is missing and TESSCut lists more than one camera, the choice is
+    the lowest camera then CCD so the result does not depend on row order.
+    """
+    available = [str(name) for name in sector_rows["sectorName"]]
+    if requested is not None:
+        for name in available:
+            if name.lower() == requested.lower():
+                return name
+        return requested
+    if len(available) == 1:
+        return available[0]
+    order = sorted(
+        range(len(sector_rows)),
+        key=lambda i: (int(sector_rows["camera"][i]), int(sector_rows["ccd"][i])),
+    )
+    return str(sector_rows["sectorName"][order[0]])
+
+
+def _tesscut_local_paths(cutout_path):
+    """Normalize ``TesscutClass.download_cutouts`` output to a list of paths."""
+    if cutout_path is None:
+        return []
+    colnames = getattr(cutout_path, "colnames", None)
+    if colnames and "Local Path" in colnames:
+        return [str(path) for path in np.atleast_1d(cutout_path["Local Path"])]
+    if colnames:
+        return [str(row[0]) for row in cutout_path]
+    return [str(path) for path in cutout_path]
+
+
+def _select_tesscut_file(paths, sector_name):
+    """Prefer the cutout whose filename starts with ``sector_name``."""
+    prefix = str(sector_name) + "_"
+    for path in paths:
+        if os.path.basename(path).startswith(prefix):
+            return path
+    if not paths:
+        raise SearchError("TESSCut did not return a cutout file.")
+    return paths[0]
+
+
 class SearchResult(object):
     """Container for the results returned by the search functions.
 
@@ -298,11 +361,15 @@ class SearchResult(object):
                     "Started downloading TESSCut for '{}' sector {}."
                     "".format(table[0]["target_name"], table[0]["sequence_number"])
                 )
+                requested_sector = None
+                if "obs_id" in table.colnames:
+                    requested_sector = table[0]["obs_id"]
                 path = self._fetch_tesscut_path(
                     table[0]["target_name"],
                     table[0]["sequence_number"],
                     download_dir,
                     cutout_size,
+                    sector_name=requested_sector,
                 )
             except Exception as exc:
                 msg = str(exc)
@@ -520,8 +587,14 @@ class SearchResult(object):
     def _default_download_dir(self):
         return config.get_cache_dir()
 
-    def _fetch_tesscut_path(self, target, sector, download_dir, cutout_size):
+    def _fetch_tesscut_path(
+        self, target, sector, download_dir, cutout_size, sector_name=None
+    ):
         """Downloads TESS FFI cutout and returns path to local file.
+
+        When a cutout spans two cameras in one sector, return the file for
+        ``sector_name`` (a MAST ``obs_id`` such as ``tess-s0073-2-4``). A fresh
+        download and a later read of the cache use that same camera.
 
         Parameters
         ----------
@@ -531,6 +604,8 @@ class SearchResult(object):
         cutout_size : int, float or tuple
             Side length of cutout in pixels. Tuples should have dimensions (y, x).
             Default size is (5, 5)
+        sector_name : str, optional
+            ``tess-sNNNN-camera-ccd`` of the FFI the target center falls on.
 
         Returns
         -------
@@ -555,13 +630,19 @@ class SearchResult(object):
             except OSError:
                 tesscut_dir = download_dir
 
-        # Resolve SkyCoord of given target
-        coords = _resolve_object(target)
-
         # build path string name and check if it exists
         # this is necessary to ensure cutouts are not downloaded multiple times
         sec = TesscutClass().get_sectors(coordinates=coords)
-        sector_name = sec[sec["sector"] == sector]["sectorName"][0]
+        sector_rows = sec[sec["sector"] == sector]
+        requested = _tesscut_sector_name(sector_name)
+        if len(sector_rows) == 0 and requested is None:
+            raise SearchError(
+                "TESSCut did not return sector {} for this target.".format(sector)
+            )
+        if len(sector_rows) == 0:
+            chosen = requested
+        else:
+            chosen = _choose_tesscut_sector_name(sector_rows, requested)
         if isinstance(cutout_size, int):
             size_str = str(int(cutout_size)) + "x" + str(int(cutout_size))
         elif isinstance(cutout_size, tuple) or isinstance(cutout_size, list):
@@ -571,15 +652,18 @@ class SearchResult(object):
         # ra and dec are searched within 0.001 degrees of input target
         ra_string = str(coords.ra.value)
         dec_string = str(coords.dec.value)
+        ra_prefix = ra_string[: ra_string.find(".") + 4]
+        dec_prefix = dec_string[: dec_string.find(".") + 4]
         matchstring = r"{}_{}*_{}*_{}_astrocut.fits".format(
-            sector_name,
-            ra_string[: ra_string.find(".") + 4],
-            dec_string[: dec_string.find(".") + 4],
+            chosen,
+            ra_prefix,
+            dec_prefix,
             size_str,
         )
         cached_files = glob.glob(os.path.join(tesscut_dir, matchstring))
 
         # if any files exist, return the path to them instead of downloading
+        downloaded_paths = []
         if len(cached_files) > 0:
             path = cached_files[0]
             log.debug("Cached file found.")
@@ -588,9 +672,66 @@ class SearchResult(object):
             cutout_path = TesscutClass().download_cutouts(
                 coordinates=coords, size=cutout_size, sector=sector, path=tesscut_dir
             )
-            path = cutout_path[0][0]  # the cutoutpath already contains testcut_dir
+            downloaded_paths = _tesscut_local_paths(cutout_path)
+            path = _select_tesscut_file(downloaded_paths, chosen)
             log.debug("Finished downloading.")
+        self._warn_extra_tesscut_cameras(
+            tesscut_dir,
+            sector,
+            chosen,
+            ra_prefix,
+            dec_prefix,
+            size_str,
+            path,
+            downloaded_paths,
+        )
         return path
+
+    def _warn_extra_tesscut_cameras(
+        self,
+        tesscut_dir,
+        sector,
+        chosen,
+        ra_prefix,
+        dec_prefix,
+        size_str,
+        path,
+        downloaded_paths,
+    ):
+        """Warn when one sector's cutout was also saved for another camera."""
+        pattern = "tess-s{:04d}-*_{}*_{}*_{}_astrocut.fits".format(
+            int(sector), ra_prefix, dec_prefix, size_str
+        )
+        found = set(glob.glob(os.path.join(tesscut_dir, pattern)))
+        found.update(str(item) for item in downloaded_paths)
+        prefix = str(chosen) + "_"
+        others = sorted(
+            item
+            for item in found
+            if os.path.abspath(item) != os.path.abspath(path)
+            and not os.path.basename(item).startswith(prefix)
+        )
+        if not os.path.basename(path).startswith(prefix):
+            extra = ""
+            if others:
+                extra = " Other cutouts: {}.".format(", ".join(others))
+            warnings.warn(
+                "TESSCut did not return a cutout for {} "
+                "(the camera at the target center). Using {}.{}".format(
+                    chosen, path, extra
+                ),
+                LightkurveWarning,
+            )
+        elif others:
+            warnings.warn(
+                "This TESS cutout also covers {} other camera(s) in sector {}. "
+                "Returning {}, where the target center falls. "
+                "The other file(s) are: {}. "
+                "Open them with lightkurve.read() if you need them.".format(
+                    len(others), int(sector), chosen, ", ".join(others)
+                ),
+                LightkurveWarning,
+            )
 
 
 @cached
@@ -1102,6 +1243,12 @@ def _search_products(
                         "sequence_number": s,
                         "project": "TESS",
                         "obs_collection": "TESS",
+                        "obs_id": _tesscut_sector_name(
+                            observations["obs_id"][idx]
+                            if "obs_id" in observations.colnames
+                            else None
+                        )
+                        or "",
                     }
                 )
         if len(cutouts) > 0:

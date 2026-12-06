@@ -1,5 +1,9 @@
 2.6.1dev
 =====================
+- TESSCut ``download()`` and ``download_all()`` return the cutout for the
+  camera the target center falls on when one sector spans two cameras.
+  A cached file and a fresh download now select that same camera, and a
+  warning names the other cutout files. [#1565]
 - Update search URL for query_solar_system_objects [#1556, #1583]
 - Fixed search result sort order for the cases involving TESS sectors 99 and 100, etc. [#1558]
 - Fixed CBV plotting with pandas 3 and removed the pandas <3.0 dependency cap.
