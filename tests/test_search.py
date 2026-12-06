@@ -661,3 +661,108 @@ def test_customize_search_result_display_case_nonexistent_column():
     search = search_lightcurve("TIC390021728")
     search.display_extra_columns = ['foo_col']
     assert 'foo_col' not in search.__repr__()
+
+
+def _tesscut_filename(sector_name, coords, size):
+    ra = str(coords.ra.value)
+    dec = str(coords.dec.value)
+    return "{}_{}_{}_{}x{}_astrocut.fits".format(
+        sector_name,
+        ra[: ra.find(".") + 4],
+        dec[: dec.find(".") + 4],
+        int(size),
+        int(size),
+    )
+
+
+def _ffi_search_result(obs_ids, target="91.003642, 55.019979"):
+    rows = []
+    for obs_id in obs_ids:
+        sector = int(obs_id.split("-")[1][1:])
+        rows.append(
+            {
+                "description": "TESS FFI Cutout (sector {})".format(sector),
+                "mission": "TESS Sector {:02d}".format(sector),
+                "target_name": target,
+                "targetid": target,
+                "t_min": 60000.0,
+                "exptime": 158.0,
+                "productFilename": "TESScut",
+                "provenance_name": "TESScut",
+                "author": "TESScut",
+                "distance": 0.0,
+                "sequence_number": sector,
+                "project": "TESS",
+                "obs_collection": "TESS",
+                "obs_id": obs_id,
+            }
+        )
+    return SearchResult(Table(rows))
+
+
+def test_download_all_keeps_center_camera_when_sector_spans_two(tmp_path, monkeypatch, caplog):
+    """One sector on two cameras must not change which TPF comes back (#1565)."""
+    import shutil
+    import warnings
+
+    fixture = os.path.join(os.path.dirname(__file__), "data", "test-tpf-tesscut_1x1.fits")
+    coords = SkyCoord(91.003642, 55.019979, unit=(u.deg, u.deg))
+    size = 5
+    calls = {"download": 0}
+
+    class FakeTesscut:
+        def get_sectors(self, *, coordinates=None, **kwargs):
+            return Table(
+                {
+                    "sectorName": ["tess-s0073-1-1", "tess-s0073-2-4"],
+                    "sector": [73, 73],
+                    "camera": [1, 2],
+                    "ccd": [1, 4],
+                }
+            )
+
+        def download_cutouts(self, *, coordinates=None, size=5, sector=None, path=".", **kwargs):
+            calls["download"] += 1
+            # Camera 1 is first. The old code returned this row and ignored obs_id.
+            paths = []
+            for sector_name in ("tess-s0073-1-1", "tess-s0073-2-4"):
+                dest = os.path.join(path, _tesscut_filename(sector_name, coords, size))
+                if not os.path.exists(dest):
+                    shutil.copy(fixture, dest)
+                paths.append(dest)
+            return Table({"Local Path": paths})
+
+    monkeypatch.setattr(
+        "lightkurve.search._resolve_object", lambda target: coords
+    )
+    monkeypatch.setattr("astroquery.mast.TesscutClass", FakeTesscut)
+
+    result = _ffi_search_result(["tess-s0073-2-4"])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", LightkurveWarning)
+        tpf = result.download(download_dir=str(tmp_path), cutout_size=size)
+    assert calls["download"] == 1
+    assert os.path.basename(tpf.path).startswith("tess-s0073-2-4_")
+    assert any(
+        issubclass(item.category, LightkurveWarning) and "tess-s0073-1-1" in str(item.message)
+        for item in caught
+    )
+
+    calls["download"] = 0
+    caplog.clear()
+    log.setLevel("DEBUG")
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always", LightkurveWarning)
+        cached = result.download(download_dir=str(tmp_path), cutout_size=size)
+    assert calls["download"] == 0
+    assert "Cached file found." in caplog.text
+    assert os.path.basename(cached.path).startswith("tess-s0073-2-4_")
+
+    both = _ffi_search_result(["tess-s0073-1-1", "tess-s0073-2-4"])
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always", LightkurveWarning)
+        collection = both.download_all(download_dir=str(tmp_path), cutout_size=size)
+    assert isinstance(collection, TargetPixelFileCollection)
+    assert len(collection) == 2
+    got = sorted(os.path.basename(item.path).split("_", 1)[0] for item in collection)
+    assert got == ["tess-s0073-1-1", "tess-s0073-2-4"]
