@@ -1843,6 +1843,44 @@ def download_tess_cbvs(*args, **kwargs):
     return load_tess_cbvs(*args, **kwargs)
 
 
+def _tess_cbv_name_matches(filename, token):
+    """Return True when ``token`` is a camera/sector id, not a digit-padded prefix.
+
+    Mission files contain ``s0006-1-1-``. TESS-SPOC HLSP files contain
+    ``1-1-s0006``. A bare substring would also match ``11-1-s0006`` or
+    ``1-1-s00060``.
+    """
+    start = 0
+    while True:
+        idx = filename.find(token, start)
+        if idx < 0:
+            return False
+        end = idx + len(token)
+        before_ok = idx == 0 or not filename[idx - 1].isdigit()
+        after_ok = end == len(filename) or not filename[end].isdigit()
+        if before_ok and after_ok:
+            return True
+        start = idx + 1
+
+
+def _find_tess_cbv_file(paths, spoc_token, camera, ccd, sector):
+    """Pick a local CBV file by mission name, then by TESS-SPOC HLSP name.
+
+    The mission token ends in ``-`` and is followed by more digits
+    (``s0010-2-4-0140``), so it stays a substring match. The HLSP token
+    (``2-4-s0010``) must not match a longer sector or camera number.
+    """
+    hlsp_token = '%s-%s-s%04d' % (camera, ccd, int(sector))
+    basenames = [(path, os.path.basename(str(path))) for path in paths]
+    for path, base in basenames:
+        if spoc_token in base:
+            return str(path)
+    for path, base in basenames:
+        if _tess_cbv_name_matches(base, hlsp_token):
+            return str(path)
+    return None
+
+
 def load_tess_cbvs(cbv_dir=None,sector=None, camera=None,
         ccd=None, cbv_type='SingleScale', band=None, fast_cadence=False):
     """Loads TESS cotrending basis vectors, either from a directory of 
@@ -1854,9 +1892,10 @@ def load_tess_cbvs(cbv_dir=None,sector=None, camera=None,
 
     For TESS, each CCD CBVs are stored in a separate FITS files.
 
-    For now, this function will only load 2-minute cadence CBVs. Once other
-    cadence CBVs become available this function will be updated to support
-    their downloads.
+    Retrieval from MAST still uses the mission 2-minute (or 20-second) CBV
+    curl script. A local ``cbv_dir`` may also hold TESS-SPOC HLSP CBV files,
+    which use ``{camera}-{ccd}-s{sector}`` rather than
+    ``s{sector}-{camera}-{ccd}``.
 
     Parameters
     ----------
@@ -1928,12 +1967,7 @@ def load_tess_cbvs(cbv_dir=None,sector=None, camera=None,
             # Read in the relevant curl script file and find the line for the CBV
             # data we are looking for
             data = glob.glob(os.path.join(cbv_dir,'*.fits'))
-            fname = None
-            for line in data:
-                strLine = str(line)
-                if SearchString in strLine:
-                    fname = strLine
-                    break
+            fname = _find_tess_cbv_file(data, SearchString, camera, ccd, sector)
             if (fname is None):
                 raise Exception('CBV FITS file not found')
 

@@ -264,6 +264,31 @@ def test_cbv_retrieval():
     assert cbvs.output == 4
 
 
+def test_load_tess_cbvs_opens_tess_spoc_filename(tmp_path):
+    """TESS-SPOC HLSP CBVs use ``{camera}-{ccd}-s{sector}`` (#1585)."""
+    import os
+    import shutil
+
+    source = os.path.join(TESTDATA, "tess2019085135100-s0010-2-4-0140-s_cbv.fits")
+    hlsp = tmp_path / "hlsp_tess-spoc_tess_phot_2-4-s0010_tess_v1_cbv.fits"
+    decoy = tmp_path / "hlsp_tess-spoc_tess_phot_1-1-s0010_tess_v1_cbv.fits"
+    shutil.copy(source, hlsp)
+    decoy.write_bytes(b"not a fits file")
+
+    cbvs = load_tess_cbvs(
+        cbv_dir=str(tmp_path), sector=10, camera=2, ccd=4, cbv_type="SingleScale"
+    )
+    assert isinstance(cbvs, TessCotrendingBasisVectors)
+    assert cbvs.sector == 10
+    assert cbvs.camera == 2
+    assert cbvs.ccd == 4
+
+    with pytest.raises(Exception):
+        load_tess_cbvs(
+            cbv_dir=str(tmp_path), sector=10, camera=3, ccd=1, cbv_type="SingleScale"
+        )
+
+
 def test_cbv_local():
     """Tests loading local CBVs as above
 
