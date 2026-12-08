@@ -29,8 +29,57 @@ def read_generic_lightcurve(
     time_format=None,
     ext=1,
 ):
-    """Generic helper function to convert a Kepler ot TESS light curve file
-    into a generic `LightCurve` object.
+    """Read a light curve stored as a table in a FITS file.
+
+    This is the fallback reader used by `~lightkurve.read` when a file is not
+    recognized as a Kepler, K2 or TESS data product, and it can be called
+    directly to read custom light curves, e.g. files written with
+    `LightCurve.to_fits() <lightkurve.LightCurve.to_fits>` or produced by
+    other pipelines. Column names in the file are converted to lowercase, so the
+    ``*_column`` arguments should be given in lowercase.
+
+    Parameters
+    ----------
+    filename : str, `~astropy.io.fits.HDUList`, or file-like object
+        Path or URL of the FITS file, an already opened `~astropy.io.fits.HDUList`,
+        or an Amazon S3 URI starting with ``s3://``.
+    time_column : str
+        Name of the column containing the time values. Default: ``"time"``.
+    flux_column : str
+        Name of the column to use as ``flux``. Default: ``"flux"``.
+    flux_err_column : str
+        Name of the column to use as ``flux_err``. If it is not present,
+        ``"<flux_column>_err"`` is tried instead. Default: ``"flux_err"``.
+    quality_column : str
+        Name of the column to use as ``quality``, if present. Default: ``"quality"``.
+    cadenceno_column : str
+        Name of the column to use as ``cadenceno``, if present. Default: ``"cadenceno"``.
+    centroid_col_column : str
+        Name of the column to use as ``centroid_col``, if present. Default: ``"mom_centr1"``.
+    centroid_row_column : str
+        Name of the column to use as ``centroid_row``, if present. Default: ``"mom_centr2"``.
+    time_format : str, optional
+        `~astropy.time.Time` format of the time column, e.g. ``"jd"``, ``"mjd"``,
+        ``"btjd"`` or ``"bkjd"``. If not given, it is inferred from the FITS
+        header (``BJDREFI`` for Kepler/TESS, or the FITS standard ``MJDREF[I/F]``
+        and ``JDREF[I/F]`` keywords, whose value is added to the time column).
+        A ``ValueError`` is raised if no reference time can be found.
+    ext : int or str
+        Index or name of the FITS extension that contains the table. Default: ``1``.
+
+    Returns
+    -------
+    lc : `~lightkurve.LightCurve`
+        The light curve. Header values such as ``OBJECT``, ``MISSION``/``TELESCOP``,
+        ``RA_OBJ`` and ``DEC_OBJ`` are stored in ``lc.meta``.
+
+    Examples
+    --------
+    Read a light curve written with `~lightkurve.LightCurve.to_fits`::
+
+        >>> import lightkurve as lk
+        >>> from lightkurve.io.generic import read_generic_lightcurve
+        >>> lc = read_generic_lightcurve("my_lightcurve.fits", time_format="jd")  # doctest: +SKIP
     """
     to_close_hdul = True
     if (isinstance(filename, str) and filename.startswith('s3://')):
