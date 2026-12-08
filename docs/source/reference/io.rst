@@ -49,3 +49,16 @@ TESS Data Products
     tars.read_tars_lightcurve
     tasoc.read_tasoc_lightcurve
     tglc.read_tglc_lightcurve
+
+
+Generic and Custom Data Products
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Light curves from other sources, including files written with
+`LightCurve.to_fits() <lightkurve.LightCurve.to_fits>`, are read by the generic
+reader. Call it directly to specify column names or the time format.
+
+.. autosummary::
+  :toctree: api/
+
+    generic.read_generic_lightcurve
