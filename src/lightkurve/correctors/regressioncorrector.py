@@ -238,7 +238,7 @@ class RegressionCorrector(Corrector):
         if cadence_mask is None:
             self.cadence_mask = np.ones(len(self.lc.time), bool)
         else:
-            self.cadence_mask = cadence_mask
+            self.cadence_mask = np.asarray(cadence_mask)
 
         # Create an outlier mask using iterative sigma clipping
         self.outlier_mask = np.zeros_like(self.cadence_mask)
