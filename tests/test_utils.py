@@ -28,8 +28,12 @@ def test_module_output_to_channel():
     assert module_output_to_channel(13, 2) == 42
     assert module_output_to_channel(24, 4) == 84
     assert module_output_to_channel(11, 1) == 33
+    for channel in range(1, 89):
+        assert module_output_to_channel(*channel_to_module_output(channel)) == channel
     with pytest.raises(ValueError):
         module_output_to_channel(0, 1)  # Invalid module
+    with pytest.raises(ValueError):
+        module_output_to_channel(26, 1)
     with pytest.raises(ValueError):
         module_output_to_channel(2, 0)  # Invalid output
 

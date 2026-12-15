@@ -328,8 +328,8 @@ def module_output_to_channel(module, output):
     channel : int
         Channel number
     """
-    if module < 1 or module > 26:
-        raise ValueError("Module number must be in range 1-26.")
+    if module < 1 or module > 25:
+        raise ValueError("Module number must be in range 1-25.")
     if output < 1 or output > 4:
         raise ValueError("Output number must be 1, 2, 3, or 4.")
     return _get_channel_lookup_array()[module, output]
