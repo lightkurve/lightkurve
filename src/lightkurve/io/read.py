@@ -136,14 +136,24 @@ def read(path_or_url, **kwargs):
             return TessLightCurve.read(path_or_url, format="tglc", **kwargs)
         elif filetype == "TARS":
             return TessLightCurve.read(path_or_url, format="tars", **kwargs)
-        elif filetype == "Folded":
-            return read_folded_lightcurve(path_or_url, **kwargs)
-        elif filetype == "generic":
+        elif filetype in ("Folded", "generic"):
+            # These readers do not support quality filtering. Callers such as
+            # `SearchResult.download_all()` always pass `quality_bitmask`, which
+            # previously raised a TypeError that was reported as a corrupt file.
+            quality_bitmask = kwargs.pop("quality_bitmask", None)
+            if quality_bitmask not in (None, "default"):
+                log.warning(
+                    f"`quality_bitmask={quality_bitmask!r}` is not supported for "
+                    f"data products of type '{filetype}' and will be ignored."
+                )
+            if filetype == "Folded":
+                return read_folded_lightcurve(path_or_url, **kwargs)
             return read_generic_lightcurve(path_or_url, **kwargs)
     except BaseException as exc:
-        # ensure path_or_url is in the error
+        # ensure path_or_url and the underlying error are in the message
         raise LightkurveError(
-            f"Error in reading Data product {path_or_url} of type {filetype} .\n"
+            f"Error in reading Data product {path_or_url} of type {filetype}: "
+            f"'{type(exc).__name__}: {exc}'\n"
             "This file may be corrupt due to an interrupted download. "
             "Please remove it from your disk and try again."
         ) from exc

@@ -132,3 +132,55 @@ def test_read_generic():
 
     # Is the time scale correctly read in as UTC?
     assert new_lc.time.scale.lower() == new_header1['TIMESYS'].lower()
+
+
+def _write_minimal_generic_lc(path):
+    """Write a small FITS light curve that is detected as 'generic'."""
+    table = Table(
+        {
+            "time": np.linspace(0, 1, 20),
+            "flux": np.ones(20),
+            "flux_err": np.full(20, 1e-3),
+            "quality": np.zeros(20, dtype=int),
+        }
+    )
+    hdu1 = fits.BinTableHDU(table)
+    hdu1.header["BJDREFI"] = 2457000
+    hdu1.header["BJDREFF"] = 0.0
+    hdu1.header["TIMESYS"] = "TDB"
+    hdu1.header["TIMEUNIT"] = "d"
+    hdu0 = fits.PrimaryHDU()
+    hdu0.header["TELESCOP"] = "TESS"
+    fits.HDUList([hdu0, hdu1]).writeto(path, overwrite=True)
+
+
+@pytest.mark.parametrize("quality_bitmask", ["default", None])
+def test_read_generic_accepts_quality_bitmask(tmp_path, quality_bitmask):
+    """`SearchResult.download_all()` passes `quality_bitmask` to `read()`.
+    This must not crash for products that fall back to the generic reader
+    (previously a TypeError, reported as a corrupt download)."""
+    filename = str(tmp_path / "generic.fits")
+    _write_minimal_generic_lc(filename)
+    lc = read(filename, quality_bitmask=quality_bitmask)
+    assert type(lc).__name__ == "LightCurve"
+    assert len(lc) == 20
+
+
+def test_read_generic_warns_on_unsupported_quality_bitmask(tmp_path, caplog):
+    """A non-default bitmask cannot be applied and should be flagged."""
+    filename = str(tmp_path / "generic.fits")
+    _write_minimal_generic_lc(filename)
+    lc = read(filename, quality_bitmask="hardest")
+    assert len(lc) == 20
+    assert "not supported" in caplog.text
+
+
+def test_read_error_message_includes_cause(tmp_path):
+    """The LightkurveError should show the underlying error, not only
+    suggest that the file is corrupt."""
+    filename = str(tmp_path / "generic.fits")
+    _write_minimal_generic_lc(filename)
+    with pytest.raises(LightkurveError) as err:
+        read(filename, not_a_real_option=True)
+    assert "TypeError" in err.value.args[0]
+    assert "not_a_real_option" in err.value.args[0]
