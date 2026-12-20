@@ -39,11 +39,25 @@ def read_qlp_lightcurve(filename, flux_column="sap_flux", flux_err_column=None, 
             * "default": cadences with severe quality issues will be ignored.
             * "hard": more conservative choice of flags to ignore.
               This is known to remove good data.
-            * "hardest": removes all data that has been flagged.
-              This mask is not recommended.
+            * "hardest": most restrictive preset. This mask is not recommended.
 
-        QLP-specific "Low precision points" (bit 13 in sectors 1-55, bit 31 in sectors 56+)
-        is included in "hard" and "hardest" bitmasks.
+        The "hard" and "hardest" presets also reject QLP's low-precision
+        cadences (bit 13 in sectors 1-55, bit 31 in sectors 56 and later).
+        These presets do not reject the TGLC background-outlier flag
+        (bit 30, value ``2**29``) introduced in sector 94.
+
+        To apply "hard" filtering and reject this additional flag for
+        a QLP light curve from sector 94 or later, pass an integer mask
+        including both QLP-specific bits explicitly::
+
+            from lightkurve.io.qlp import read_qlp_lightcurve
+            from lightkurve.utils import TessQualityFlags
+
+            mask = TessQualityFlags.HARD_BITMASK | (1 << 30) | (1 << 29)
+            lc = read_qlp_lightcurve("qlp-lightcurve.fits", quality_bitmask=mask)
+
+        See the `TESS QLP release notes <https://tess.mit.edu/qlp/>`_
+        for the definitions of these flags.
 
         See the `~lightkurve.utils.TessQualityFlags` class for details on the bitmasks.
     """
