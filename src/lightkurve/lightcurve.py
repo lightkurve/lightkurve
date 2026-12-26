@@ -1631,7 +1631,6 @@ class LightCurve(TimeSeries):
         binned_lc : `LightCurve`
             A new light curve which has been binned.
         """
-        kwargs = dict()
         if binsize is not None and bins is not None:
             raise ValueError("Only one of ``bins`` and ``binsize`` can be specified.")
         elif (binsize is not None or bins is not None) and (
@@ -1642,10 +1641,11 @@ class LightCurve(TimeSeries):
                 "``n_bins`` or ``time_bin_size``."
             )
         elif bins is not None:
-            if (
-                bins not in ("blocks", "knuth", "scott", "freedman")
-                and np.array(bins).dtype != np.int_
-            ):
+            if isinstance(bins, str):
+                valid_bins = bins in ("blocks", "knuth", "scott", "freedman")
+            else:
+                valid_bins = np.issubdtype(np.asarray(bins).dtype, np.integer)
+            if not valid_bins:
                 raise TypeError("``bins`` must have integer type.")
             elif (isinstance(bins, str) or np.size(bins) != 1) and not _HAS_VAR_BINS:
                 raise ValueError(
@@ -1670,11 +1670,11 @@ class LightCurve(TimeSeries):
                 if np.size(bins) == 1 and _HAS_VAR_BINS:
                     # This actually calculates equal-length bins just as the method below;
                     # should it instead set equal-number bins with binsize=int(len(self) / bins)?
-                    # Get start times in mjd and convert back to original format
-                    bin_starts = calculate_bin_edges(self.time.mjd, bins=bins)[:-1]
-                    time_bin_start = Time(
-                        Time(bin_starts, format="mjd"), format=self.time.format
-                    )
+                    # Work in elapsed days so the bin edges retain the time scale
+                    # and precision of the original observation.
+                    elapsed = (self.time - self.time[0]).to_value(u.day)
+                    bin_starts = calculate_bin_edges(elapsed, bins=bins)[:-1]
+                    time_bin_start = self.time[0] + bin_starts * u.day
                 elif np.size(bins) == 1:
                     warnings.warn(
                         '"classic" `bins` require Astropy 5.0; will use constant lengths in time.',
@@ -1689,8 +1689,10 @@ class LightCurve(TimeSeries):
                         (self.time[-1] - time_bin_start) * i / ((i - 1) * bins)
                     ).to(u.day)
                 else:
+                    if time_bin_end is not None:
+                        raise ValueError("Cannot specify both bin edges and time_bin_end.")
                     time_bin_start = self.time[bins[:-1]]
-                    kwargs["time_bin_end"] = self.time[bins[1:]]
+                    time_bin_end = self.time[bins[1:]]
             elif binsize is not None:
                 if _HAS_VAR_BINS:
                     time_bin_start = self.time[::binsize]
@@ -1705,7 +1707,7 @@ class LightCurve(TimeSeries):
                     else:
                         i = np.searchsorted(self.time, time_bin_start)
                     time_bin_size = (self.time[i + binsize] - self.time[i]).to(u.day)
-            else:
+            elif time_bin_end is None:
                 time_bin_size = 0.5 * u.day
         elif not isinstance(time_bin_size, Quantity):
             time_bin_size *= u.day
@@ -1721,7 +1723,6 @@ class LightCurve(TimeSeries):
                 time_bin_start=time_bin_start,
                 time_bin_end=time_bin_end,
                 aggregate_func=aggregate_func,
-                **kwargs,
             )
 
             # If `flux_err` is populated, assume the errors combine as the root-mean-square
