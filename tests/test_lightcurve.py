@@ -766,6 +766,37 @@ def test_bin_folded():
     assert np.round(binned_folded_lc.flux_err[0], 2) == 0.01
 
 
+@pytest.mark.parametrize("scale", ["tdb", "utc"])
+def test_bin_preserves_time_scale(scale):
+    # A UTC/TDB mix-up shifts all the bins beyond this entire observation.
+    time = Time(2459500.0, format="jd", scale=scale) + np.arange(10) * u.s
+    lc = LightCurve(time=time, flux=np.arange(10.0), flux_err=np.ones(10))
+    binned = lc.bin(bins=2)
+    assert binned.time.scale == scale
+    assert binned.time.format == lc.time.format
+    assert_allclose((binned.time_bin_start - time[0]).sec, [0.0, 4.5], atol=1e-8)
+    assert_allclose(binned.flux.value, [2.0, 7.0])
+    assert_allclose(binned.flux_err.value, [1.0, 1.0])
+
+
+@pytest.mark.parametrize("edges", [[0, 2, 6, 8], np.array([0, 2, 6, 8], dtype=np.int32)])
+def test_bin_explicit_edges(edges):
+    lc = LightCurve(
+        time=np.arange(10.0),
+        flux=np.arange(10.0),
+        flux_err=np.repeat([1.0, 2.0, 3.0, 4.0], [2, 4, 3, 1]),
+    )
+    binned = lc.bin(bins=edges)
+    assert_allclose(binned.flux.value, [0.5, 3.5, 7.0])
+    assert_allclose(binned.flux_err.value, [1.0, 2.0, 3.0])
+    assert_allclose(binned.time_bin_size.to_value(u.day), [2.0, 4.0, 2.0])
+    direct = lc.bin(time_bin_start=lc.time[edges[:-1]], time_bin_end=lc.time[edges[1:]])
+    assert_allclose(direct.flux, binned.flux)
+    assert_allclose(direct.flux_err, binned.flux_err)
+    with pytest.raises(ValueError, match="time_bin_end"):
+        lc.bin(bins=edges, time_bin_end=lc.time[-1])
+
+
 @pytest.mark.skip  # expected to be resolved in AstroPy v5.0.1 via PR #12527
 def test_bins_kwarg():
     """Does binning work with user-defined bin placement?"""
