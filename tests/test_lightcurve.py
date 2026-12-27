@@ -1032,6 +1032,9 @@ def test_to_fits():
     assert hdu[1].header["TTYPE1"] == "TIME"
     assert hdu[1].header["TTYPE2"] == "FLUX"
     assert hdu[1].header["TTYPE3"] == "FLUX_ERR"
+    # DATE-OBS is the first timestamp in UTC; the BKJD epoch must not be added again
+    date_obs = Time(hdu[0].header["DATE-OBS"], scale="utc")
+    assert abs((date_obs - lc.time[0]).sec) < 0.01
 
     extra_data = {"MISSION": "Kepler"}
     hdu = LightCurve(time=[0, 1, 2, 3, 4], flux=[1, 1, 1, 1, 1]).to_fits(**extra_data)

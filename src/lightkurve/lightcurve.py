@@ -3685,7 +3685,7 @@ class KeplerLightCurve(LightCurve):
             "RA_OBJ": self.ra,
             "DEC_OBJ": self.dec,
             "EQUINOX": 2000,
-            "DATE-OBS": Time(self.time[0] + 2454833.0, format=("jd")).isot,
+            "DATE-OBS": self.time[0].utc.isot,
             "SAP_QUALITY": self.quality,
         }
         # Not every HLSP has centroid col/row information, so only pass this along if the data exists
