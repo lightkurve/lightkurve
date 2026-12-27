@@ -3003,9 +3003,9 @@ class LightCurve(TimeSeries):
         period = _to_unitless_day(period)
         duration = _to_unitless_day(duration)
 
-        # If ``transit_time`` is a ``Quantity```, attempt converting it to a ``Time`` object
+        time_class = TimeDelta if isinstance(self.time, TimeDelta) else Time
         if isinstance(transit_time, Quantity):
-            transit_time = Time(
+            transit_time = time_class(
                 transit_time, format=self.time.format, scale=self.time.scale
             )
 
@@ -3028,11 +3028,15 @@ class LightCurve(TimeSeries):
 
         # Create the transit mask
         for per, dur, tt in zip(period, duration, transit_time):
-            if isinstance(tt, Time):
-                # If a `Time` is passed, ensure it has the right format & scale
-                tt = Time(tt, format=self.time.format, scale=self.time.scale).value
+            if isinstance(self.time, (Time, TimeDelta)):
+                if not isinstance(tt, time_class):
+                    tt = time_class(tt, format=self.time.format, scale=self.time.scale)
+                # The display format may use seconds or strings, while per and dur are in days.
+                elapsed = (self.time - tt).to_value(u.day)
+            else:
+                elapsed = self.time.value - tt
             hp = per / 2.0
-            in_transit |= np.abs((self.time.value - tt + hp) % per - hp) < 0.5 * dur
+            in_transit |= np.abs((elapsed + hp) % per - hp) < 0.5 * dur
 
         return in_transit
 

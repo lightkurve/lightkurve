@@ -1915,6 +1915,25 @@ def test_attr_access_others():
     )  # the update should be done on actual attribute
 
 
+@pytest.mark.parametrize("fmt", ["jd", "btjd", "unix", "isot"])
+def test_create_transit_mask_time_formats(fmt):
+    epoch = Time(2458565.25, format="jd", scale="tdb")
+    time = epoch + np.arange(5) * u.day
+    time.format = fmt
+    lc = LightCurve(time=time, flux=np.ones(5))
+
+    mask = lc.create_transit_mask(period=2 * u.day, transit_time=epoch, duration=1 * u.hour)
+    assert_array_equal(mask, [True, False, True, False, True])
+
+
+def test_create_transit_mask_relative_seconds():
+    time = TimeDelta(np.arange(5) * u.day, format="sec")
+    lc = LightCurve(time=time, flux=np.ones(5))
+    for epoch in (86400.0, 1 * u.day, time[1]):
+        mask = lc.create_transit_mask(period=2, transit_time=epoch, duration=0.1)
+        assert_array_equal(mask, [False, True, False, True, False])
+
+
 def test_create_transit_mask():
     """Test for `LightCurve.create_transit_mask()`."""
     # Set planet parameters
