@@ -313,6 +313,19 @@ def test_lightcurve_fold():
 
 
 
+@pytest.mark.parametrize("normalize_phase", [False, True])
+@pytest.mark.parametrize("period", [2 * u.day, 48 * u.hour])
+def test_fold_cycles_use_original_epoch_and_period_units(normalize_phase, period):
+    epoch = Time(2458565.25, format="jd", scale="tdb")
+    offsets = np.array([0, 0.75, 1.25, 2, 3.5])
+    lc = LightCurve(time=epoch + offsets * u.day, flux=np.ones(len(offsets)))
+    for start in (epoch, None):
+        folded = lc.fold(period, epoch_time=start, normalize_phase=normalize_phase)
+        order = folded.time_original.argsort()
+        assert_array_equal(folded.cycle[order], [0, 0, 1, 1, 2])
+        assert_array_equal(folded.odd_mask[order], [False, False, True, True, False])
+
+
 @pytest.mark.parametrize(
     "normalize_phase", [False, True]
 )

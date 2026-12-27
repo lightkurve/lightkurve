@@ -1205,7 +1205,8 @@ class LightCurve(TimeSeries):
                 u.UnitConversionError
         lc.meta["PERIOD"] = period
         lc.meta["NORMALIZE_PHASE"] = normalize_phase
-        lc.meta["EPOCH_TIME"] = epoch_time
+        # Astropy uses the first sample as the default epoch, before sorting by phase.
+        lc.meta["EPOCH_TIME"] = self.time[0] if epoch_time is None else epoch_time
         lc.meta["EPOCH_PHASE"] = epoch_phase
         lc.meta["WRAP_PHASE"] = wrap_phase
         lc.meta["NORMALIZE_PHASE"] = normalize_phase
@@ -3217,14 +3218,9 @@ class FoldedLightCurve(LightCurve):
         """
         epoch_time = self.meta.get("EPOCH_TIME")
         if epoch_time is None:
-            # explicit check needed (cannot be the default value in get() function call above)
-            # because Lightcurve.fold() will put an explicit None in meta, if epoch_time is not specified.
-            epoch_time = self.time.min()
-        cycle_epoch_start = epoch_time - self.period / 2
-        result = np.asarray(
-            np.floor(((self.time_original - cycle_epoch_start) / self.period).value),
-            dtype=int,
-        )
+            epoch_time = self.time_original.min()
+        elapsed = (self.time_original - epoch_time).to_value(u.s)
+        result = np.floor(elapsed / self.period.to_value(u.s) + 0.5).astype(int)
         result = result - result.min()
         return result
 
