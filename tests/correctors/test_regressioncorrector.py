@@ -2,7 +2,7 @@
 import warnings
 
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 
@@ -81,6 +81,21 @@ def test_sinusoid_noise():
         noisy_lc = LightCurve(time=time, flux=true_flux + noise)
         corrected_lc = RegressionCorrector(noisy_lc).correct(dm)
         assert_almost_equal(corrected_lc.normalize().flux, true_lc.flux)
+
+    # Cadences excluded by cadence_mask must not affect outlier clipping
+    rng = np.random.default_rng(42)
+    n = 1000
+    slope = np.linspace(-1, 1, n)
+    flux = 1 + 1e-3 * slope + rng.normal(scale=1e-4, size=n)
+    flux[:300] -= 0.05  # deep eclipse excluded by the user
+    flux[700:710] += 0.01  # 100-sigma outliers
+    lc_masked = LightCurve(time=np.arange(n), flux=flux, flux_err=np.full(n, 1e-4))
+    dm_masked = DesignMatrix({"slope": slope, "offset": np.ones(n)})
+    mask = np.arange(n) >= 300
+    corrector = RegressionCorrector(lc_masked)
+    corrector.correct(dm_masked, cadence_mask=mask)
+    assert corrector.outlier_mask[700:710].all()
+    assert_allclose(corrector.coefficients, [1e-3, 1], atol=3e-5)
 
 
 def test_nan_input():
