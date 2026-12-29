@@ -750,6 +750,18 @@ def test_cutout(tmp_path):
     saved_parent = read(parent_path, quality_bitmask="none")
     assert_array_equal(saved_parent.hdu[1].data["TIME"], tpf.hdu[1].data["TIME"])
 
+    # Odd cutout sizes must be centered on the requested pixel
+    tpf_tess = TessTargetPixelFile(filename_tess, quality_bitmask=None)
+    for size in [1, 3, 5]:
+        cut = tpf_tess.cutout(center=(5, 6), size=size)
+        half = size // 2
+        expected = tpf_tess.flux[:, 6 - half : 7 + half, 5 - half : 6 + half]
+        assert_array_equal(cut.flux.value, expected.value)
+        assert (cut.column, cut.row) == (
+            tpf_tess.column + 5 - half,
+            tpf_tess.row + 6 - half,
+        )
+
 
 def test_aperture_photometry_nan():
     """Regression test for #648.

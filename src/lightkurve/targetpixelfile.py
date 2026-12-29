@@ -1495,7 +1495,8 @@ class TargetPixelFile(object):
         if center is None:
             x, y = imshape[0] // 2, imshape[1] // 2
         elif isinstance(center, SkyCoord):
-            x, y = self.wcs.world_to_pixel(center)
+            # Round to nearest pixel center
+            x, y = np.round(self.wcs.world_to_pixel(center))
         elif isinstance(center, (tuple, list, np.ndarray)):
             x, y = center
         col = int(x)
@@ -1503,16 +1504,18 @@ class TargetPixelFile(object):
 
         # Parse the user input (``size``)
         if isinstance(size, int):
-            s = (size / 2, size / 2)
+            ncol, nrow = size, size
         elif isinstance(size, (tuple, list, np.ndarray)):
-            s = (size[0] / 2, size[1] / 2)
+            ncol, nrow = int(size[0]), int(size[1])
 
         # Find the TPF edges
         col_edges = np.asarray(
-            [np.max([0, col - s[0]]), np.min([col + s[0], imshape[1]])], dtype=int
+            [np.max([0, col - ncol // 2]), np.min([col - ncol // 2 + ncol, imshape[1]])],
+            dtype=int,
         )
         row_edges = np.asarray(
-            [np.max([0, row - s[1]]), np.min([row + s[1], imshape[0]])], dtype=int
+            [np.max([0, row - nrow // 2]), np.min([row - nrow // 2 + nrow, imshape[0]])],
+            dtype=int,
         )
 
         # Make a copy of the data extension
