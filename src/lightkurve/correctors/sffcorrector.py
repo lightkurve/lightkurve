@@ -441,8 +441,8 @@ def _get_window_points(
         arclength = _estimate_arclength(centroid_col, centroid_row)
 
     # Validate break indices
-    if isinstance(breakindex, int):
-        breakindexes = [breakindex]
+    if isinstance(breakindex, (int, np.integer)):
+        breakindex = [int(breakindex)]
     if breakindex is None:
         breakindexes = []
     elif (breakindex[0] == 0) & (len(breakindex) == 1):

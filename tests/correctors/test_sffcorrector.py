@@ -15,6 +15,7 @@ from lightkurve import (
     search_lightcurve,
 )
 from lightkurve.correctors import SFFCorrector
+from lightkurve.correctors.sffcorrector import _get_window_points
 
 
 K2_C08 = (
@@ -241,6 +242,13 @@ def test_sff_breakindex():
             windows=1,
         )
         assert_array_equal(corr.window_points, np.asarray([5, 10]))
+
+    # Scalar integer breakindex should behave like a single-element list
+    roll = (np.arange(600) % 12) / 12.0
+    points_int = _get_window_points(roll, 0.6 * roll, windows=4, breakindex=300)
+    points_list = _get_window_points(roll, 0.6 * roll, windows=4, breakindex=[300])
+    assert 300 in points_int
+    assert_array_equal(points_int, points_list)
 
 
 def test_sff_tess_warning():

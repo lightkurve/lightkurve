@@ -7,6 +7,7 @@
   frequency grid [#1568]
 - Added basic tests for ``ls_methods`` in ``Periodogram``, ``nifty-ls`` support and made ``nifty_ls`` an explicit optional dependency [#1576]
 - Added io for the TARS HLSP [#1587, #1591]
+- Fixed ``RegressionCorrector`` outlier clipping with ``cadence_mask``, and fixed ``SFFCorrector`` flux scaling and scalar ``breakindex`` handling.
 
 2.6.0 (2026-04-16)
 =====================
