@@ -3,8 +3,9 @@ import pytest
 import warnings
 
 import numpy as np
+import astropy.units as u
 from astropy.utils.data import get_pkg_data_filename
-from numpy.testing import assert_array_equal
+from numpy.testing import assert_allclose, assert_array_equal
 
 from lightkurve import (
     LightCurve,
@@ -14,6 +15,7 @@ from lightkurve import (
     search_lightcurve,
 )
 from lightkurve.correctors import SFFCorrector
+from lightkurve.correctors.sffcorrector import _get_window_points
 
 
 K2_C08 = (
@@ -165,6 +167,27 @@ def test_sff_corrector():
     # Can plot
     sff.diagnose()
 
+    # SFFCorrector must preserve the input flux level with and without units
+    rng = np.random.default_rng(1)
+    size = 600
+    roll = (np.arange(size) % 12) / 12.0
+    col = roll + rng.normal(scale=0.01, size=size)
+    row = 0.6 * roll + rng.normal(scale=0.01, size=size)
+    flux = 1000 * (1 + 1e-3 * roll + rng.normal(scale=1e-4, size=size))
+    flux[100:160] *= 0.5  # mean differs from median
+    for unit in ["", "electron/s"]:
+        lc_lvl = LightCurve(
+            time=np.arange(size) * 0.02,
+            flux=u.Quantity(flux, unit),
+            flux_err=u.Quantity(np.full(size, 0.1), unit),
+        )
+        clc = SFFCorrector(lc_lvl).correct(
+            centroid_col=col, centroid_row=row, windows=2
+        )
+        assert clc.flux.unit == lc_lvl.flux.unit
+        assert_allclose(np.median(clc.flux.value), np.median(flux), rtol=0.02)
+        assert_allclose(clc.flux_err.value, 0.1, rtol=0.02)
+
 
 def test_sff_priors():
     """SFF Spline flux mean should == lc.flux.mean()
@@ -219,6 +242,13 @@ def test_sff_breakindex():
             windows=1,
         )
         assert_array_equal(corr.window_points, np.asarray([5, 10]))
+
+    # Scalar integer breakindex should behave like a single-element list
+    roll = (np.arange(600) % 12) / 12.0
+    points_int = _get_window_points(roll, 0.6 * roll, windows=4, breakindex=300)
+    points_list = _get_window_points(roll, 0.6 * roll, windows=4, breakindex=[300])
+    assert 300 in points_int
+    assert_array_equal(points_int, points_list)
 
 
 def test_sff_tess_warning():

@@ -50,7 +50,9 @@ class SFFCorrector(RegressionCorrector):
         self.raw_lc = lc
         if lc.flux.unit.to_string() == "":
             lc = lc.copy()
+            self._flux_scale = 1
         else:
+            self._flux_scale = np.nanmedian(lc.flux)
             lc = lc.copy().normalize()
 
         # Setting these values as None so we don't get a value error if the
@@ -222,7 +224,7 @@ class SFFCorrector(RegressionCorrector):
         if restore_trend:
             trend = self.diagnostic_lightcurves["spline"].flux
             clc += trend - np.nanmedian(trend)
-        clc *= self.raw_lc.flux.mean()
+        clc *= self._flux_scale
 
         return clc
 
@@ -439,8 +441,8 @@ def _get_window_points(
         arclength = _estimate_arclength(centroid_col, centroid_row)
 
     # Validate break indices
-    if isinstance(breakindex, int):
-        breakindexes = [breakindex]
+    if isinstance(breakindex, (int, np.integer)):
+        breakindex = [int(breakindex)]
     if breakindex is None:
         breakindexes = []
     elif (breakindex[0] == 0) & (len(breakindex) == 1):

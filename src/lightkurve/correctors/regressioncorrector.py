@@ -250,10 +250,9 @@ class RegressionCorrector(Corrector):
                 prior_sigma=self.dmc.prior_sigma,
                 propagate_errors=propagate_errors,
             )
-            model = np.ma.masked_array(
-                data=self.dmc.X.dot(coefficients), mask=~tmp_cadence_mask
+            model = u.Quantity(
+                self.dmc.X.dot(coefficients), unit=self.lc.flux.unit
             )
-            model = u.Quantity(model, unit=self.lc.flux.unit)
             residuals = self.lc.flux - model
             if isinstance(residuals, Masked):
                 # Workaround for https://github.com/astropy/astropy/issues/14360
@@ -264,9 +263,13 @@ class RegressionCorrector(Corrector):
                 if np.issubdtype(residuals.dtype, np.int_):
                     residuals = residuals.astype(float)
                 residuals = residuals.filled(np.nan)
+            # Only sigma-clip the fitted cadences
+            fitted = np.asarray(tmp_cadence_mask, dtype=bool)
             with warnings.catch_warnings():  # Ignore warnings due to NaNs
                 warnings.simplefilter("ignore", AstropyUserWarning)
-                self.outlier_mask |= sigma_clip(residuals, sigma=sigma).mask
+                self.outlier_mask[fitted] |= sigma_clip(
+                    residuals[fitted], sigma=sigma
+                ).mask
             log.debug(
                 "correct(): iteration {}: clipped {} cadences"
                 "".format(count, self.outlier_mask.sum())
