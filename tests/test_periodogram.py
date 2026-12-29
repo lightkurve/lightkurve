@@ -127,6 +127,20 @@ def test_periodogram_can_find_periods():
     p = lc.to_periodogram(normalization="amplitude")
     assert np.isclose(p.period_at_max_power.value, 100, rtol=1e-3)
 
+    # Unsorted times (e.g. after append() or stitch()) must give the same periodogram
+    time = np.concatenate([np.arange(0, 27, 0.02), np.arange(300, 327, 0.02)])
+    lc_sorted = LightCurve(time=time, flux=1 + 0.01 * np.sin(2 * np.pi * time / 1.3))
+    middle = len(time) // 4
+    lc_unsorted = lc_sorted[middle:].append(lc_sorted[:middle])
+    for norm in ["amplitude", "psd"]:
+        kwargs = dict(normalization=norm, oversample_factor=1)
+        expected = lc_sorted.to_periodogram(**kwargs)
+        pg = lc_unsorted.to_periodogram(**kwargs)
+        assert_almost_equal(pg.frequency.value, expected.frequency.value)
+        np.testing.assert_allclose(
+            pg.power.value, expected.power.value, atol=1e-6, rtol=1e-3
+        )
+
 
 def test_periodogram_slicing():
     """Tests whether periodograms can be sliced"""

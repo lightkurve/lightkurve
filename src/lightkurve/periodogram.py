@@ -847,8 +847,8 @@ class LombScarglePeriodogram(Periodogram):
         flux = lc.flux.copy()
 
         # Approximate Nyquist Frequency and frequency bin width in terms of days
-        nyquist = 0.5 * (1.0 / (np.median(np.diff(time.value)))) * (1 / cds.d)
-        fs = (1.0 / (time[-1] - time[0])) / oversample_factor
+        nyquist = 0.5 * (1.0 / np.median(np.diff(np.sort(time.value)))) * (1 / cds.d)
+        fs = (1.0 / (time.max() - time.min())) / oversample_factor
 
         # Convert these values to requested frequency unit
         nyquist = nyquist.to(freq_unit)
