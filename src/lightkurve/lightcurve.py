@@ -165,35 +165,54 @@ def _set_time_in_data(data, value, names):
 
 
 def rmse(x):
-    """Root Mean Square Error implementation for `bin`"""
-    if np.any(np.isfinite(x)):
-        return np.sqrt(np.nansum(x**2) / np.nansum(np.isfinite(x)))
+    """Propagated uncertainty of the arithmetic mean for ``bin()``.
+
+    For :math:`N` independent measurements with finite, unmasked uncertainties
+    :math:`\\sigma_i`, the uncertainty of their arithmetic mean is
+    :math:`\\sqrt{\\sum_{i=1}^N \\sigma_i^2} / N` (which scales as
+    :math:`\\sigma / \\sqrt{N}` for uniform uncertainties, distinct from the
+    unscaled root-mean-square :math:`\\sqrt{\\frac{1}{N} \\sum_{i=1}^N \\sigma_i^2}`).
+    Non-finite (``NaN``, ``+/-inf``) and masked values are excluded consistently
+    from both the sum of squares and the valid count :math:`N`.
+
+    Kept under the historical name ``rmse`` for backwards compatibility.
+    """
+    x_arr = np.atleast_1d(x)
+    if hasattr(x_arr, "mask"):
+        valid = np.asarray((~x_arr.mask & np.isfinite(x_arr)).filled(False), dtype=bool)
+        vals = (
+            x_arr.unmasked[valid]
+            if hasattr(x_arr, "unmasked")
+            else np.ma.getdata(x_arr)[valid]
+        )
+    else:
+        valid = np.isfinite(x_arr)
+        vals = x_arr[valid]
+    count = vals.size
+    if count > 0:
+        return np.sqrt(np.sum(np.square(vals))) / count
     else:
         return np.nan
 
 
 def rmse_reduceat(values, indices):
-    # for the purpose of sum, map np.nan and masked vals to 0
+    # Use a single validity mask (unmasked and finite) for both sum_of_squares
+    # and count, excluding NaN, +/-inf, and masked values without mutating `values`.
     if hasattr(values, "mask"):
-        vals_filled = values.filled(0)
+        valid = np.asarray((~values.mask & np.isfinite(values)).filled(False), dtype=bool)
+        vals_filled = values.filled(0).copy()
     else:
+        valid = np.isfinite(values)
         vals_filled = values.copy()
-    vals_filled[np.isnan(values)] = 0
-
-    # for counting, ignore np.nan and masked values
-    if hasattr(values, "mask"):
-        vals_for_count = ~values.mask & np.isfinite(values)
-        vals_for_count = vals_for_count.filled(0)
-    else:
-        vals_for_count = np.isfinite(values)
+    vals_filled[~valid] = 0
 
     sum_of_squares = np.add.reduceat(np.square(vals_filled), indices)
 
-    count = np.add.reduceat(vals_for_count, indices).astype(float)
-    # for bins with all masked values / nan, i.e., count is 0, the result should be nan
+    count = np.add.reduceat(valid.astype(np.intp), indices).astype(float)
+    # for bins with no finite unmasked values, i.e., count is 0, the result should be nan
     count[count == 0] = np.nan
 
-    return np.sqrt(sum_of_squares / count)
+    return np.sqrt(sum_of_squares) / count
 
 
 rmse.reduceat = rmse_reduceat
@@ -1567,10 +1586,30 @@ class LightCurve(TimeSeries):
     ):
         """Bins a lightcurve in equally-spaced bins in time.
 
-        If the original light curve contains flux uncertainties (``flux_err``),
-        the binned lightcurve will report the root-mean-square error.
-        If no uncertainties are included, the binned curve will return the
-        standard deviation of the data.
+        If the original light curve contains any finite flux uncertainties
+        (``flux_err``), the binned light curve reports the propagated
+        uncertainty of the arithmetic mean,
+        :math:`\\sqrt{\\sum_{i=1}^N \\sigma_i^2} / N`, over the :math:`N`
+        finite, unmasked uncertainties in each bin (scaling as
+        :math:`\\sigma / \\sqrt{N}` for uniform independent uncertainties, rather
+        than the unscaled root-mean-square
+        :math:`\\sqrt{\\frac{1}{N} \\sum_{i=1}^N \\sigma_i^2}`).
+        This propagation formula assumes the default arithmetic mean
+        (``aggregate_func=None`` / ``np.nanmean``) and uncorrelated errors
+        within each bin; custom ``aggregate_func`` choices (e.g., sum or
+        median) or correlated (red) noise may require different error models.
+        In the default mean-aggregation path, cadences with non-finite
+        (``NaN``, ``+/-inf``) or masked ``flux`` are excluded consistently from
+        both the bin mean and the uncertainty propagation (and from the
+        ``nanstd`` fallback when no uncertainties exist). Conversely, if a bin
+        contains any finite, unmasked ``flux`` whose corresponding ``flux_err``
+        is missing, masked, or non-finite, the binned ``flux`` mean is preserved
+        without silently dropping photometry, while the binned ``flux_err`` for
+        that bin is reported as ``NaN`` because the propagated uncertainty of
+        that mean is undetermined.
+        If no finite uncertainties exist anywhere in the light curve, the
+        binned curve falls back to the standard deviation (``nanstd``) of the
+        finite, unmasked flux values in each bin.
 
         Parameters
         ----------
@@ -1714,8 +1753,36 @@ class LightCurve(TimeSeries):
         with warnings.catch_warnings():
             # ignore uninteresting empty slice warnings
             warnings.simplefilter("ignore", (RuntimeWarning, AstropyUserWarning))
+            is_mean_agg = aggregate_func is None or aggregate_func is np.nanmean
+            lc_for_bin = self
+            flux_for_fallback = self.flux
+            valid_flux = None
+            if is_mean_agg:
+                if hasattr(self.flux, "mask"):
+                    flux_mask = np.asarray(self.flux.mask, dtype=bool)
+                    valid_flux = np.asarray(
+                        (~self.flux.mask & np.isfinite(self.flux)).filled(False),
+                        dtype=bool,
+                    )
+                    unmasked_inf = ~flux_mask & np.isinf(self.flux.unmasked)
+                else:
+                    valid_flux = np.isfinite(self.flux)
+                    unmasked_inf = np.isinf(self.flux)
+                if np.any(unmasked_inf):
+                    # Exclude unmasked +/-inf from flux mean and nanstd fallback
+                    # without mutating `self` or altering bin edges/other columns.
+                    if hasattr(self.flux, "mask"):
+                        flux_clean = self.flux.copy()
+                        flux_clean.mask = flux_mask | unmasked_inf
+                    else:
+                        flux_clean = self.flux.astype(float, copy=True)
+                        flux_clean[unmasked_inf] = np.nan
+                    lc_for_bin = TimeSeries.copy(self, copy_data=False)
+                    lc_for_bin["flux"] = flux_clean
+                    flux_for_fallback = flux_clean
+
             ts = aggregate_downsample(
-                self,
+                lc_for_bin,
                 time_bin_size=time_bin_size,
                 n_bins=n_bins,
                 time_bin_start=time_bin_start,
@@ -1724,23 +1791,81 @@ class LightCurve(TimeSeries):
                 **kwargs,
             )
 
-            # If `flux_err` is populated, assume the errors combine as the root-mean-square
+            # If `flux_err` is populated, propagate uncertainties of the bin mean:
+            # sqrt(sum(sigma_i^2)) / N over valid (finite, unmasked) points in each bin.
             if np.any(np.isfinite(self.flux_err)):
+                flux_err_for_bin = self.flux_err
+                incomplete = None
+                # In the default mean-aggregation path, keep the flux and flux_err
+                # sample sets consistent without mutating `self`.
+                if is_mean_agg:
+                    if hasattr(self.flux_err, "mask"):
+                        valid_err = np.asarray(
+                            (~self.flux_err.mask & np.isfinite(self.flux_err)).filled(
+                                False
+                            ),
+                            dtype=bool,
+                        )
+                    else:
+                        valid_err = np.isfinite(self.flux_err)
+                    if not np.all(valid_flux):
+                        if hasattr(self.flux_err, "mask"):
+                            flux_err_for_bin = self.flux_err.copy()
+                            flux_err_for_bin.mask = flux_err_for_bin.mask | ~valid_flux
+                        else:
+                            flux_err_for_bin = self.flux_err.astype(float, copy=True)
+                            flux_err_for_bin[~valid_flux] = np.nan
+                    incomplete = valid_flux & ~valid_err
+
                 ts_err = aggregate_downsample(
                     # only column flux_err needs to be binned
-                    TimeSeries(data=dict(time=self.time.copy(), flux_err=self.flux_err)),
+                    TimeSeries(
+                        data=dict(time=self.time.copy(), flux_err=flux_err_for_bin)
+                    ),
                     time_bin_size=time_bin_size,
                     n_bins=n_bins,
                     time_bin_start=time_bin_start,
                     time_bin_end=time_bin_end,
                     aggregate_func=rmse,
                 )
-                ts["flux_err"] = ts_err["flux_err"]
+                binned_err = ts_err["flux_err"]
+                # If a bin averages finite flux points where any contributing point
+                # lacks a valid flux_err, its propagated mean error is undetermined.
+                if incomplete is not None and np.any(incomplete):
+                    ts_inc = aggregate_downsample(
+                        TimeSeries(
+                            data=dict(
+                                time=self.time.copy(),
+                                incomplete=incomplete.astype(float),
+                            )
+                        ),
+                        time_bin_size=time_bin_size,
+                        n_bins=n_bins,
+                        time_bin_start=time_bin_start,
+                        time_bin_end=time_bin_end,
+                        aggregate_func=np.maximum,
+                    )
+                    inc_vals = ts_inc["incomplete"]
+                    if hasattr(inc_vals, "mask"):
+                        inc_mask = np.asarray((inc_vals > 0).filled(False), dtype=bool)
+                    else:
+                        inc_mask = np.asarray(
+                            np.isfinite(inc_vals) & (inc_vals > 0), dtype=bool
+                        )
+                    if np.any(inc_mask):
+                        if hasattr(binned_err, "mask"):
+                            binned_err = binned_err.copy()
+                            binned_err.unmasked[inc_mask] = np.nan
+                            binned_err.mask[inc_mask] = False
+                        else:
+                            binned_err = binned_err.astype(float, copy=True)
+                            binned_err[inc_mask] = np.nan
+                ts["flux_err"] = binned_err
             # If `flux_err` is unavailable, populate `flux_err` as nanstd(flux)
             else:
                 ts_err = aggregate_downsample(
                     # only column flux (to be used as binned flux_err) needs to be binned
-                    TimeSeries(data=dict(time=self.time.copy(), flux=self.flux)),
+                    TimeSeries(data=dict(time=self.time.copy(), flux=flux_for_fallback)),
                     time_bin_size=time_bin_size,
                     n_bins=n_bins,
                     time_bin_start=time_bin_start,
@@ -3468,10 +3593,19 @@ class FoldedLightCurve(LightCurve):
         """Bins a FoldedLightCurve in equally-spaced bins in phase.
         Binning always occurs in time units (not normalized phase units)
 
-        If the original light curve contains flux uncertainties (``flux_err``),
-        the binned lightcurve will report the root-mean-square error.
-        If no uncertainties are included, the binned curve will return the
-        standard deviation of the data.
+        If the original light curve contains any finite flux uncertainties
+        (``flux_err``), the binned light curve reports the propagated
+        uncertainty of the arithmetic mean,
+        :math:`\\sqrt{\\sum_{i=1}^N \\sigma_i^2} / N`, over the :math:`N`
+        finite, unmasked uncertainties in each bin (scaling as
+        :math:`\\sigma / \\sqrt{N}` for uniform independent uncertainties, rather
+        than the unscaled root-mean-square
+        :math:`\\sqrt{\\frac{1}{N} \\sum_{i=1}^N \\sigma_i^2}`).
+        See :meth:`LightCurve.bin` for details on the mean-aggregation
+        assumption, non-finite/masked ``flux`` alignment, and missing-error
+        behavior. If no finite uncertainties exist anywhere in the light curve,
+        the binned curve falls back to the standard deviation (``nanstd``) of
+        the flux values in each bin.
 
         Parameters
         ----------
