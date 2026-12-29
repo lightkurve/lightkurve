@@ -966,13 +966,20 @@ class LombScarglePeriodogram(Periodogram):
             LS = LombScargle(time, flux, nterms=nterms, **kwargs)
             power = LS.power(frequency, method=ls_method, normalization="psd")
 
+        # Sum of inverse-variance weights (equals N when `dy` is not passed)
+        dy = kwargs.get("dy")
+        if dy is None:
+            sum_weights = len(time)
+        else:
+            sum_weights = np.sum(np.broadcast_to(dy, len(time), subok=True) ** -2.0)
+
         if normalization == "psd":  # Power spectral density
             # Rescale from the unnormalized power output by Astropy's
             # Lomb-Scargle function to units of flux_variance / [frequency unit]
             # that may be of more interest for asteroseismology.
-            power *= 2.0 / (len(time) * oversample_factor * fs)
+            power = power * 2.0 / (sum_weights * oversample_factor * fs)
         elif normalization == "amplitude":
-            power = np.sqrt(power) * np.sqrt(4.0 / len(lc.time))
+            power = np.sqrt(power * 4.0 / sum_weights)
 
         # Periodogram needs properties
         return LombScarglePeriodogram(

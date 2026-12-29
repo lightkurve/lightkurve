@@ -62,6 +62,20 @@ def test_periodogram_normalization():
     )
     assert pg.power.unit == u.cds.ppm ** 2 / u.microhertz
 
+    # Constant uncertainties passed via `dy` must not change amplitude or PSD
+    time = np.arange(0, 27, 0.02)
+    lc_sin = LightCurve(
+        time=time,
+        flux=(1000 + 10 * np.sin(2 * np.pi * time / 1.3)) * u.electron / u.s,
+        flux_err=np.full(len(time), 0.5) * u.electron / u.s,
+    )
+    for norm in ["amplitude", "psd"]:
+        expected = lc_sin.to_periodogram(normalization=norm)
+        pg_dy = lc_sin.to_periodogram(normalization=norm, dy=lc_sin.flux_err)
+        assert pg_dy.power.unit.is_equivalent(expected.power.unit)
+        power = pg_dy.power.to_value(expected.power.unit)
+        np.testing.assert_allclose(power, expected.power.value, rtol=1e-5, atol=1e-8)
+
 
 def test_periodogram_warnings():
     """Tests if warnings are raised for non-normalized periodogram input"""
