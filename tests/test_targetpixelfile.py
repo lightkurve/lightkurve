@@ -717,7 +717,7 @@ def test_get_keyword():
     assert tpf.get_keyword("DOESNOTEXIST", default=5) == 5
 
 
-def test_cutout():
+def test_cutout(tmp_path):
     """Test tpf.cutout() function."""
     for tpf in [
         KeplerTargetPixelFile(filename_tpf_one_center),
@@ -735,6 +735,20 @@ def test_cutout():
         ntpf = tpf.cutout(size=2)
         assert np.prod(ntpf.flux.shape[1:]) == 4
         assert ntpf.targetid == tpf.targetid
+
+    # A cutout and its parent TPF must round-trip cleanly through to_fits()
+    tpf = read(filename_tpf_one_center, quality_bitmask="none")
+    cut = tpf.cutout(size=2)
+    cut_path = str(tmp_path / "cutout.fits")
+    cut.to_fits(cut_path)
+    saved = read(cut_path, quality_bitmask="none")
+    assert saved.shape == cut.shape
+    for col in ["TIME", "FLUX", "FLUX_ERR", "QUALITY", "POS_CORR1", "POS_CORR2"]:
+        assert_array_equal(saved.hdu[1].data[col], cut.hdu[1].data[col])
+    parent_path = str(tmp_path / "parent.fits")
+    tpf.to_fits(parent_path)
+    saved_parent = read(parent_path, quality_bitmask="none")
+    assert_array_equal(saved_parent.hdu[1].data["TIME"], tpf.hdu[1].data["TIME"])
 
 
 def test_aperture_photometry_nan():

@@ -1590,9 +1590,6 @@ class TargetPixelFile(object):
         hdr["2CRPX*"] = hdr["2CRPX4"] - row_edges[0]
 
         # Make a table for the data
-        data_columns[-1]._dim = "{}".format(
-            (0, int(data_columns[5]._dim.split(",")[1][:-1]))
-        ).replace(" ", "")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             btbl = fits.BinTableHDU.from_columns(data_columns, header=hdr)
