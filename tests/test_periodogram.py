@@ -62,6 +62,20 @@ def test_periodogram_normalization():
     )
     assert pg.power.unit == u.cds.ppm ** 2 / u.microhertz
 
+    # Constant uncertainties passed via `dy` must not change amplitude or PSD
+    time = np.arange(0, 27, 0.02)
+    lc_sin = LightCurve(
+        time=time,
+        flux=(1000 + 10 * np.sin(2 * np.pi * time / 1.3)) * u.electron / u.s,
+        flux_err=np.full(len(time), 0.5) * u.electron / u.s,
+    )
+    for norm in ["amplitude", "psd"]:
+        expected = lc_sin.to_periodogram(normalization=norm)
+        pg_dy = lc_sin.to_periodogram(normalization=norm, dy=lc_sin.flux_err)
+        assert pg_dy.power.unit.is_equivalent(expected.power.unit)
+        power = pg_dy.power.to_value(expected.power.unit)
+        np.testing.assert_allclose(power, expected.power.value, rtol=1e-5, atol=1e-8)
+
 
 def test_periodogram_warnings():
     """Tests if warnings are raised for non-normalized periodogram input"""
@@ -113,6 +127,20 @@ def test_periodogram_can_find_periods():
     p = lc.to_periodogram(normalization="amplitude")
     assert np.isclose(p.period_at_max_power.value, 100, rtol=1e-3)
 
+    # Unsorted times (e.g. after append() or stitch()) must give the same periodogram
+    time = np.concatenate([np.arange(0, 27, 0.02), np.arange(300, 327, 0.02)])
+    lc_sorted = LightCurve(time=time, flux=1 + 0.01 * np.sin(2 * np.pi * time / 1.3))
+    middle = len(time) // 4
+    lc_unsorted = lc_sorted[middle:].append(lc_sorted[:middle])
+    for norm in ["amplitude", "psd"]:
+        kwargs = dict(normalization=norm, oversample_factor=1)
+        expected = lc_sorted.to_periodogram(**kwargs)
+        pg = lc_unsorted.to_periodogram(**kwargs)
+        assert_almost_equal(pg.frequency.value, expected.frequency.value)
+        np.testing.assert_allclose(
+            pg.power.value, expected.power.value, atol=1e-6, rtol=1e-3
+        )
+
 
 def test_periodogram_slicing():
     """Tests whether periodograms can be sliced"""
@@ -142,6 +170,23 @@ def test_periodogram_slicing():
     # Test subtraction
     p -= 100
     assert np.sum(p.power) == 0
+
+    # Slicing a BLS periodogram must keep transit parameters aligned with periods
+    time = np.arange(0, 27, 0.02)
+    flux = np.ones_like(time)
+    flux[np.abs((time - 1 + 1.5) % 3 - 1.5) < 0.1] = 0.99
+    lc_bls = LightCurve(time=time, flux=flux, flux_err=np.full(len(time), 1e-3))
+    pg = lc_bls.to_periodogram(
+        "bls", duration=[0.1, 0.2], period=np.linspace(2, 4, 201)
+    )
+    for key in [slice(50, 150), pg.period.value > 2.5]:
+        sub = pg[key]
+        assert sub.period_at_max_power == pg.period_at_max_power
+        assert sub.transit_time_at_max_power == pg.transit_time_at_max_power
+        assert sub.duration_at_max_power == pg.duration_at_max_power
+        assert sub.depth_at_max_power == pg.depth_at_max_power
+    with pytest.raises(NotImplementedError):
+        pg.bin(5)
 
 
 def test_assign_periods():

@@ -847,8 +847,8 @@ class LombScarglePeriodogram(Periodogram):
         flux = lc.flux.copy()
 
         # Approximate Nyquist Frequency and frequency bin width in terms of days
-        nyquist = 0.5 * (1.0 / (np.median(np.diff(time.value)))) * (1 / cds.d)
-        fs = (1.0 / (time[-1] - time[0])) / oversample_factor
+        nyquist = 0.5 * (1.0 / np.median(np.diff(np.sort(time.value)))) * (1 / cds.d)
+        fs = (1.0 / (time.max() - time.min())) / oversample_factor
 
         # Convert these values to requested frequency unit
         nyquist = nyquist.to(freq_unit)
@@ -966,13 +966,20 @@ class LombScarglePeriodogram(Periodogram):
             LS = LombScargle(time, flux, nterms=nterms, **kwargs)
             power = LS.power(frequency, method=ls_method, normalization="psd")
 
+        # Sum of inverse-variance weights (equals N when `dy` is not passed)
+        dy = kwargs.get("dy")
+        if dy is None:
+            sum_weights = len(time)
+        else:
+            sum_weights = np.sum(np.broadcast_to(dy, len(time), subok=True) ** -2.0)
+
         if normalization == "psd":  # Power spectral density
             # Rescale from the unnormalized power output by Astropy's
             # Lomb-Scargle function to units of flux_variance / [frequency unit]
             # that may be of more interest for asteroseismology.
-            power *= 2.0 / (len(time) * oversample_factor * fs)
+            power = power * 2.0 / (sum_weights * oversample_factor * fs)
         elif normalization == "amplitude":
-            power = np.sqrt(power) * np.sqrt(4.0 / len(lc.time))
+            power = np.sqrt(power * 4.0 / sum_weights)
 
         # Periodogram needs properties
         return LombScarglePeriodogram(
@@ -1038,6 +1045,19 @@ class BoxLeastSquaresPeriodogram(Periodogram):
 
     def __repr__(self):
         return "BoxLeastSquaresPeriodogram(ID: {})".format(self.label)
+
+    def __getitem__(self, key):
+        result = super().__getitem__(key)
+        for attr in ["transit_time", "duration", "depth", "snr"]:
+            value = getattr(self, attr)
+            if value is not None:
+                setattr(result, attr, value[key])
+        return result
+
+    def bin(self, *args, **kwargs):
+        raise NotImplementedError(
+            "`bin` is not implemented for `BoxLeastSquaresPeriodogram`."
+        )
 
     @staticmethod
     def from_lightcurve(lc, **kwargs):
