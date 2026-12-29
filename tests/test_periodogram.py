@@ -143,6 +143,23 @@ def test_periodogram_slicing():
     p -= 100
     assert np.sum(p.power) == 0
 
+    # Slicing a BLS periodogram must keep transit parameters aligned with periods
+    time = np.arange(0, 27, 0.02)
+    flux = np.ones_like(time)
+    flux[np.abs((time - 1 + 1.5) % 3 - 1.5) < 0.1] = 0.99
+    lc_bls = LightCurve(time=time, flux=flux, flux_err=np.full(len(time), 1e-3))
+    pg = lc_bls.to_periodogram(
+        "bls", duration=[0.1, 0.2], period=np.linspace(2, 4, 201)
+    )
+    for key in [slice(50, 150), pg.period.value > 2.5]:
+        sub = pg[key]
+        assert sub.period_at_max_power == pg.period_at_max_power
+        assert sub.transit_time_at_max_power == pg.transit_time_at_max_power
+        assert sub.duration_at_max_power == pg.duration_at_max_power
+        assert sub.depth_at_max_power == pg.depth_at_max_power
+    with pytest.raises(NotImplementedError):
+        pg.bin(5)
+
 
 def test_assign_periods():
     """Test if you can assign periods and frequencies."""

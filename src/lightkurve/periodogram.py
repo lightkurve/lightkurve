@@ -1039,6 +1039,19 @@ class BoxLeastSquaresPeriodogram(Periodogram):
     def __repr__(self):
         return "BoxLeastSquaresPeriodogram(ID: {})".format(self.label)
 
+    def __getitem__(self, key):
+        result = super().__getitem__(key)
+        for attr in ["transit_time", "duration", "depth", "snr"]:
+            value = getattr(self, attr)
+            if value is not None:
+                setattr(result, attr, value[key])
+        return result
+
+    def bin(self, *args, **kwargs):
+        raise NotImplementedError(
+            "`bin` is not implemented for `BoxLeastSquaresPeriodogram`."
+        )
+
     @staticmethod
     def from_lightcurve(lc, **kwargs):
         """Creates a `Periodogram` from a LightCurve using the Box Least Squares (BLS) method
