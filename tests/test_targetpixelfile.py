@@ -5,7 +5,7 @@ import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
-from numpy.testing import assert_array_equal
+from numpy.testing import assert_allclose, assert_array_equal
 import pytest
 
 from astropy.utils.data import get_pkg_data_filename
@@ -761,6 +761,14 @@ def test_cutout(tmp_path):
             tpf_tess.column + 5 - half,
             tpf_tess.row + 6 - half,
         )
+
+    # TESSCut files read their WCS from the aperture extension
+    tpf_tess.hdu[0].header["ORIGIN"] = "STScI/MAST"
+    cut = tpf_tess.cutout(center=(6, 7), size=2)
+    ra, dec = tpf_tess.get_coordinates(cadence=0)
+    cut_ra, cut_dec = cut.get_coordinates(cadence=0)
+    assert_allclose(cut_ra, ra[6:8, 5:7], rtol=1e-9)
+    assert_allclose(cut_dec, dec[6:8, 5:7], rtol=1e-9)
 
 
 def test_aperture_photometry_nan():

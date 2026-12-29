@@ -1604,8 +1604,10 @@ class TargetPixelFile(object):
         hdu = self.hdu[2].copy()
         ar = hdu.data
         ar = ar[row_edges[0] : row_edges[1], col_edges[0] : col_edges[1]]
-        hdu.header["NAXIS1"] = ar.shape[0]
-        hdu.header["NAXIS2"] = ar.shape[1]
+        # Update WCS reference pixel in the aperture extension (used by TESSCut)
+        for key, offset in [("CRPIX1", col_edges[0]), ("CRPIX2", row_edges[0])]:
+            if isinstance(hdu.header.get(key), (int, float)):
+                hdu.header[key] -= offset
         hdu.data = ar
         hdus.append(hdu)
 
