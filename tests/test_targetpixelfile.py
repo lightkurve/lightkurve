@@ -771,6 +771,28 @@ def test_cutout(tmp_path):
     assert_allclose(cut_dec, dec[6:8, 5:7], rtol=1e-9)
 
 
+@pytest.mark.parametrize(
+    "kwargs, shape",
+    [
+        ({"size": (3, 2)}, (2, 3)),
+        ({"size": (2, 3)}, (3, 2)),
+        ({"center": (1, 5), "size": 5}, (5, 4)),  # clipped at the left edge
+    ],
+)
+def test_cutout_non_square_to_fits(tmp_path, kwargs, shape):
+    """The pixels of a non-square cutout must keep their place on disk."""
+    tpf = TessTargetPixelFile(filename_tess, quality_bitmask=None)
+    cut = tpf.cutout(**kwargs)
+    assert cut.shape[1:] == shape
+    path = str(tmp_path / "cutout.fits")
+    cut.to_fits(path)
+    saved = TessTargetPixelFile(path, quality_bitmask=None)
+    assert saved.shape == cut.shape
+    assert saved.hdu[2].data.shape == shape
+    for col in ["RAW_CNTS", "FLUX", "FLUX_ERR", "FLUX_BKG"]:
+        assert_array_equal(saved.hdu[1].data[col], cut.hdu[1].data[col])
+
+
 def test_aperture_photometry_nan():
     """Regression test for #648.
 

@@ -1571,7 +1571,9 @@ class TargetPixelFile(object):
                     datacol.array = datacol.array[
                         :, row_edges[0] : row_edges[1], col_edges[0] : col_edges[1]
                     ]
-                    datacol._dim = "{}".format(datacol.array.shape[1:]).replace(" ", "")
+                    # TDIM lists the axes in FITS order: (columns, rows)
+                    tdim = "({1},{0})".format(*datacol.array.shape[1:])
+                    datacol._dim = tdim
                     datacol._dims = datacol.array.shape[1:]
                     datacol._format = fits.column._ColumnFormat(
                         "{}{}".format(
@@ -1579,10 +1581,8 @@ class TargetPixelFile(object):
                         )
                     )
                     data_columns.append(datacol)
-                    hdr["TDIM{}".format(idx)] = "{}".format(
-                        datacol.array.shape[1:]
-                    ).replace(" ", "")
-                    hdr["TDIM9"] = "{}".format(datacol.array.shape[1:]).replace(" ", "")
+                    hdr["TDIM{}".format(idx)] = tdim
+                    hdr["TDIM9"] = tdim
                 else:
                     data_columns.append(datacol)
 
