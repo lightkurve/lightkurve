@@ -5,7 +5,7 @@ import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
-from numpy.testing import assert_array_equal
+from numpy.testing import assert_allclose, assert_array_equal
 import pytest
 
 from astropy.utils.data import get_pkg_data_filename
@@ -717,7 +717,7 @@ def test_get_keyword():
     assert tpf.get_keyword("DOESNOTEXIST", default=5) == 5
 
 
-def test_cutout():
+def test_cutout(tmp_path):
     """Test tpf.cutout() function."""
     for tpf in [
         KeplerTargetPixelFile(filename_tpf_one_center),
@@ -735,6 +735,62 @@ def test_cutout():
         ntpf = tpf.cutout(size=2)
         assert np.prod(ntpf.flux.shape[1:]) == 4
         assert ntpf.targetid == tpf.targetid
+
+    # A cutout and its parent TPF must round-trip cleanly through to_fits()
+    tpf = read(filename_tpf_one_center, quality_bitmask="none")
+    cut = tpf.cutout(size=2)
+    cut_path = str(tmp_path / "cutout.fits")
+    cut.to_fits(cut_path)
+    saved = read(cut_path, quality_bitmask="none")
+    assert saved.shape == cut.shape
+    for col in ["TIME", "FLUX", "FLUX_ERR", "QUALITY", "POS_CORR1", "POS_CORR2"]:
+        assert_array_equal(saved.hdu[1].data[col], cut.hdu[1].data[col])
+    parent_path = str(tmp_path / "parent.fits")
+    tpf.to_fits(parent_path)
+    saved_parent = read(parent_path, quality_bitmask="none")
+    assert_array_equal(saved_parent.hdu[1].data["TIME"], tpf.hdu[1].data["TIME"])
+
+    # Odd cutout sizes must be centered on the requested pixel
+    tpf_tess = TessTargetPixelFile(filename_tess, quality_bitmask=None)
+    for size in [1, 3, 5]:
+        cut = tpf_tess.cutout(center=(5, 6), size=size)
+        half = size // 2
+        expected = tpf_tess.flux[:, 6 - half : 7 + half, 5 - half : 6 + half]
+        assert_array_equal(cut.flux.value, expected.value)
+        assert (cut.column, cut.row) == (
+            tpf_tess.column + 5 - half,
+            tpf_tess.row + 6 - half,
+        )
+
+    # TESSCut files read their WCS from the aperture extension
+    tpf_tess.hdu[0].header["ORIGIN"] = "STScI/MAST"
+    cut = tpf_tess.cutout(center=(6, 7), size=2)
+    ra, dec = tpf_tess.get_coordinates(cadence=0)
+    cut_ra, cut_dec = cut.get_coordinates(cadence=0)
+    assert_allclose(cut_ra, ra[6:8, 5:7], rtol=1e-9)
+    assert_allclose(cut_dec, dec[6:8, 5:7], rtol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "kwargs, shape",
+    [
+        ({"size": (3, 2)}, (2, 3)),
+        ({"size": (2, 3)}, (3, 2)),
+        ({"center": (1, 5), "size": 5}, (5, 4)),  # clipped at the left edge
+    ],
+)
+def test_cutout_non_square_to_fits(tmp_path, kwargs, shape):
+    """The pixels of a non-square cutout must keep their place on disk."""
+    tpf = TessTargetPixelFile(filename_tess, quality_bitmask=None)
+    cut = tpf.cutout(**kwargs)
+    assert cut.shape[1:] == shape
+    path = str(tmp_path / "cutout.fits")
+    cut.to_fits(path)
+    saved = TessTargetPixelFile(path, quality_bitmask=None)
+    assert saved.shape == cut.shape
+    assert saved.hdu[2].data.shape == shape
+    for col in ["RAW_CNTS", "FLUX", "FLUX_ERR", "FLUX_BKG"]:
+        assert_array_equal(saved.hdu[1].data[col], cut.hdu[1].data[col])
 
 
 def test_aperture_photometry_nan():

@@ -1495,7 +1495,8 @@ class TargetPixelFile(object):
         if center is None:
             x, y = imshape[0] // 2, imshape[1] // 2
         elif isinstance(center, SkyCoord):
-            x, y = self.wcs.world_to_pixel(center)
+            # Round to nearest pixel center
+            x, y = np.round(self.wcs.world_to_pixel(center))
         elif isinstance(center, (tuple, list, np.ndarray)):
             x, y = center
         col = int(x)
@@ -1503,16 +1504,18 @@ class TargetPixelFile(object):
 
         # Parse the user input (``size``)
         if isinstance(size, int):
-            s = (size / 2, size / 2)
+            ncol, nrow = size, size
         elif isinstance(size, (tuple, list, np.ndarray)):
-            s = (size[0] / 2, size[1] / 2)
+            ncol, nrow = int(size[0]), int(size[1])
 
         # Find the TPF edges
         col_edges = np.asarray(
-            [np.max([0, col - s[0]]), np.min([col + s[0], imshape[1]])], dtype=int
+            [np.max([0, col - ncol // 2]), np.min([col - ncol // 2 + ncol, imshape[1]])],
+            dtype=int,
         )
         row_edges = np.asarray(
-            [np.max([0, row - s[1]]), np.min([row + s[1], imshape[0]])], dtype=int
+            [np.max([0, row - nrow // 2]), np.min([row - nrow // 2 + nrow, imshape[0]])],
+            dtype=int,
         )
 
         # Make a copy of the data extension
@@ -1568,7 +1571,9 @@ class TargetPixelFile(object):
                     datacol.array = datacol.array[
                         :, row_edges[0] : row_edges[1], col_edges[0] : col_edges[1]
                     ]
-                    datacol._dim = "{}".format(datacol.array.shape[1:]).replace(" ", "")
+                    # TDIM lists the axes in FITS order: (columns, rows)
+                    tdim = "({1},{0})".format(*datacol.array.shape[1:])
+                    datacol._dim = tdim
                     datacol._dims = datacol.array.shape[1:]
                     datacol._format = fits.column._ColumnFormat(
                         "{}{}".format(
@@ -1576,10 +1581,8 @@ class TargetPixelFile(object):
                         )
                     )
                     data_columns.append(datacol)
-                    hdr["TDIM{}".format(idx)] = "{}".format(
-                        datacol.array.shape[1:]
-                    ).replace(" ", "")
-                    hdr["TDIM9"] = "{}".format(datacol.array.shape[1:]).replace(" ", "")
+                    hdr["TDIM{}".format(idx)] = tdim
+                    hdr["TDIM9"] = tdim
                 else:
                     data_columns.append(datacol)
 
@@ -1590,9 +1593,6 @@ class TargetPixelFile(object):
         hdr["2CRPX*"] = hdr["2CRPX4"] - row_edges[0]
 
         # Make a table for the data
-        data_columns[-1]._dim = "{}".format(
-            (0, int(data_columns[5]._dim.split(",")[1][:-1]))
-        ).replace(" ", "")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             btbl = fits.BinTableHDU.from_columns(data_columns, header=hdr)
@@ -1604,8 +1604,10 @@ class TargetPixelFile(object):
         hdu = self.hdu[2].copy()
         ar = hdu.data
         ar = ar[row_edges[0] : row_edges[1], col_edges[0] : col_edges[1]]
-        hdu.header["NAXIS1"] = ar.shape[0]
-        hdu.header["NAXIS2"] = ar.shape[1]
+        # Update WCS reference pixel in the aperture extension (used by TESSCut)
+        for key, offset in [("CRPIX1", col_edges[0]), ("CRPIX2", row_edges[0])]:
+            if isinstance(hdu.header.get(key), (int, float)):
+                hdu.header[key] -= offset
         hdu.data = ar
         hdus.append(hdu)
 
