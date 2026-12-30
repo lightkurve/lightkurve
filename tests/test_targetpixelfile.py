@@ -1,4 +1,5 @@
 import collections
+import gc
 import os
 import tempfile
 import warnings
@@ -45,6 +46,61 @@ TESS_SIM = (
     "/004/176/tess2019128220341-0000000417699452-0016-s_tp.fits"
 )
 asteroid_TPF = get_pkg_data_filename("data/asteroid_test.fits")
+
+
+def test_tpf_close_releases_opened_file():
+    """TargetPixelFile.close() should release the FITS file handle it opened."""
+    tpf = KeplerTargetPixelFile(filename_tpf_all_zeros)
+    opened_file = tpf.hdu._file
+    assert not opened_file.closed
+
+    tpf.close()
+
+    assert opened_file.closed
+
+
+def test_tpf_context_manager_closes_opened_file():
+    """TargetPixelFile should close its opened FITS file when leaving a context."""
+    with KeplerTargetPixelFile(filename_tpf_all_zeros) as tpf:
+        opened_file = tpf.hdu._file
+        assert not opened_file.closed
+
+    assert opened_file.closed
+
+
+def test_tpf_del_closes_owned_hdu():
+    """Owned FITS handles should not be left for Astropy to warn about at GC."""
+    tpf = KeplerTargetPixelFile(filename_tpf_all_zeros)
+    opened_file = tpf.hdu._file
+
+    del tpf
+    gc.collect()
+
+    assert opened_file.closed
+
+
+def test_tpf_slice_outlives_original():
+    """The aperture must still be readable after the original file is closed."""
+    tpf = KeplerTargetPixelFile(filename_tpf_tabby_lite)
+    opened_file = tpf.hdu._file
+    tpf = tpf[:10]
+    gc.collect()
+
+    assert opened_file.closed
+    with KeplerTargetPixelFile(filename_tpf_tabby_lite) as original:
+        assert_array_equal(tpf.pipeline_mask, original.pipeline_mask)
+
+
+def test_tpf_slice_to_fits_after_close(tmp_path):
+    """Write the slice without first accessing its aperture data."""
+    with TessTargetPixelFile(filename_tess) as tpf:
+        sliced = tpf[:10]
+
+    path = tmp_path / "slice.fits"
+    sliced.to_fits(path)
+    with TessTargetPixelFile(path) as restored:
+        assert_array_equal(restored.pipeline_mask, sliced.pipeline_mask)
+        assert_array_equal(restored.flux, sliced.flux)
 
 
 @pytest.mark.remote_data

@@ -100,6 +100,7 @@ class TargetPixelFile(object):
 
     def __init__(self, path, quality_bitmask="default", targetid=None, **kwargs):
         self.path = path
+        self._owns_hdu = False
         if isinstance(path, fits.HDUList):
             self.hdu = path
         elif isinstance(path, str) and path.startswith("s3://"):
@@ -107,8 +108,10 @@ class TargetPixelFile(object):
             self.hdu = fits.open(
                 path, use_fsspec=True, fsspec_kwargs={"anon": True}, **kwargs
             )
+            self._owns_hdu = True
         else:
             self.hdu = fits.open(self.path, **kwargs)
+            self._owns_hdu = True
         try:
             self.quality_bitmask = quality_bitmask
             self.targetid = targetid
@@ -119,6 +122,23 @@ class TargetPixelFile(object):
             # Cannot instantiate TargetPixelFile, close the HDU to release the file handle
             self.hdu.close()
             raise e
+
+    def close(self):
+        """Close the underlying FITS HDUList."""
+        self.hdu.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
+    def __del__(self):
+        if getattr(self, "_owns_hdu", False):
+            try:
+                self.close()
+            except Exception:
+                pass
 
     def __getitem__(self, key):
         """Implements indexing and slicing.
@@ -145,14 +165,17 @@ class TargetPixelFile(object):
         with warnings.catch_warnings():
             # Ignore warnings about empty fields
             warnings.simplefilter("ignore", UserWarning)
-            # AstroPy added `HDUList.copy()` in v3.1, allowing us to avoid manually
-            # copying the HDUs, which brought along unexpected memory leaks.
-            copy = self.hdu.copy()
-            copy[1] = BinTableHDU(
+            # Copy only the selected rows of the cadence table (see #829).
+            table = BinTableHDU(
                 data=self.hdu[1].data[selected_idx], header=self.hdu[1].header
             )
+            # A shallow copy would still read lazy HDUs from the original file
+            # after it has been closed.
+            hdus = fits.HDUList(
+                [table if idx == 1 else hdu.copy() for idx, hdu in enumerate(self.hdu)]
+            )
         return self.__class__(
-            copy, quality_bitmask=self.quality_bitmask, targetid=self.targetid
+            hdus, quality_bitmask=self.quality_bitmask, targetid=self.targetid
         )
 
     def __len__(self):
