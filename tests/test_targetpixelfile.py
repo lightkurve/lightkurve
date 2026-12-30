@@ -79,6 +79,30 @@ def test_tpf_del_closes_owned_hdu():
     assert opened_file.closed
 
 
+def test_tpf_slice_outlives_original():
+    """The aperture must still be readable after the original file is closed."""
+    tpf = KeplerTargetPixelFile(filename_tpf_tabby_lite)
+    opened_file = tpf.hdu._file
+    tpf = tpf[:10]
+    gc.collect()
+
+    assert opened_file.closed
+    with KeplerTargetPixelFile(filename_tpf_tabby_lite) as original:
+        assert_array_equal(tpf.pipeline_mask, original.pipeline_mask)
+
+
+def test_tpf_slice_to_fits_after_close(tmp_path):
+    """Write the slice without first accessing its aperture data."""
+    with TessTargetPixelFile(filename_tess) as tpf:
+        sliced = tpf[:10]
+
+    path = tmp_path / "slice.fits"
+    sliced.to_fits(path)
+    with TessTargetPixelFile(path) as restored:
+        assert_array_equal(restored.pipeline_mask, sliced.pipeline_mask)
+        assert_array_equal(restored.flux, sliced.flux)
+
+
 @pytest.mark.remote_data
 def test_load_bad_file():
     """Test if a light curve can be opened without exception."""

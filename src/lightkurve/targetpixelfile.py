@@ -165,14 +165,17 @@ class TargetPixelFile(object):
         with warnings.catch_warnings():
             # Ignore warnings about empty fields
             warnings.simplefilter("ignore", UserWarning)
-            # AstroPy added `HDUList.copy()` in v3.1, allowing us to avoid manually
-            # copying the HDUs, which brought along unexpected memory leaks.
-            copy = self.hdu.copy()
-            copy[1] = BinTableHDU(
+            # Copy only the selected rows of the cadence table (see #829).
+            table = BinTableHDU(
                 data=self.hdu[1].data[selected_idx], header=self.hdu[1].header
             )
+            # A shallow copy would still read lazy HDUs from the original file
+            # after it has been closed.
+            hdus = fits.HDUList(
+                [table if idx == 1 else hdu.copy() for idx, hdu in enumerate(self.hdu)]
+            )
         return self.__class__(
-            copy, quality_bitmask=self.quality_bitmask, targetid=self.targetid
+            hdus, quality_bitmask=self.quality_bitmask, targetid=self.targetid
         )
 
     def __len__(self):
