@@ -893,11 +893,107 @@ def test_bin_incomplete_flux_err_preserves_flux_returns_nan_err(agg_func, bad_er
         else [3.0, bad_err, 4.0] * u.mJy
     )
     lc = LightCurve(time=np.arange(3) / 1024, flux=flux, flux_err=flux_err)
-    binned = lc.bin(time_bin_size=1 * u.day, aggregate_func=agg_func)
+    with pytest.warns(LightkurveWarning, match=r"`flux_err` was set to NaN in 1 bin\(s\)"):
+        binned = lc.bin(time_bin_size=1 * u.day, aggregate_func=agg_func)
     assert binned.flux.unit == u.mJy
     assert binned.flux_err.unit == u.mJy
     assert_allclose(binned.flux.to_value(u.mJy), [35.0], rtol=1e-12)
     assert np.isnan(binned.flux_err.to_value(u.mJy)[0])
+
+
+def test_bin_masked_column_flux_and_flux_err():
+    """Directly assigned Astropy MaskedColumn flux / flux_err must not raise
+    AttributeError on `.unmasked`, and incomplete flux_err must warn and yield NaN."""
+    # MaskedColumn assigned directly to flux (masked point)
+    lc = LightCurve(time=[0, 0.001, 0.002], flux=[1.0, 2.0, 3.0], flux_err=[1.0, 1.0, 1.0])
+    lc["flux"] = MaskedColumn([1.0, 101.0, 3.0], mask=[False, True, False])
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always", LightkurveWarning)
+        binned = lc.bin(time_bin_size=1 * u.day)
+    assert not [w for w in rec if issubclass(w.category, LightkurveWarning)]
+    assert_allclose(binned.flux.value, [2.0], rtol=1e-12)
+    assert_allclose(binned.flux_err.value, [np.sqrt(2.0) / 2.0], rtol=1e-12)
+
+    # MaskedColumn assigned directly to flux with unmasked +inf
+    lc_inf = LightCurve(time=[0, 0.001, 0.002], flux=[1.0, 2.0, 3.0], flux_err=[3.0, 100.0, 4.0])
+    lc_inf["flux"] = MaskedColumn([1.0, np.inf, 3.0], mask=[False, False, False])
+    b_inf = lc_inf.bin(time_bin_size=1 * u.day)
+    assert_allclose(b_inf.flux.value, [2.0], rtol=1e-12)
+    assert_allclose(b_inf.flux_err.value, [2.5], rtol=1e-12)
+    assert np.isposinf(np.ma.getdata(lc_inf["flux"])[1])
+    assert not lc_inf["flux"].mask[1]
+
+    # MaskedColumn assigned directly to flux_err with an incomplete bin (dimensionless and with units)
+    for unit in (None, u.mJy):
+        flux_in = [1.0, 101.0, 3.0] * unit if unit is not None else [1.0, 101.0, 3.0]
+        err_in = [3.0, 1.0, 4.0] * unit if unit is not None else [3.0, 1.0, 4.0]
+        lc_err = LightCurve(time=[0, 0.001, 0.002], flux=flux_in, flux_err=err_in)
+        lc_err["flux_err"] = MaskedColumn([3.0, 1.0, 4.0], mask=[False, True, False], unit=unit)
+        with pytest.warns(LightkurveWarning, match=r"`flux_err` was set to NaN in 1 bin\(s\)"):
+            b_err = lc_err.bin(time_bin_size=1 * u.day)
+        assert_allclose(b_err.flux.value, [35.0], rtol=1e-12)
+        assert np.isnan(np.ma.getdata(b_err["flux_err"])[0])
+        if hasattr(b_err["flux_err"], "mask"):
+            assert not b_err["flux_err"].mask[0]
+        if unit is not None:
+            assert b_err["flux_err"].unit == unit
+        # Original column must not be mutated
+        assert bool(lc_err["flux_err"].mask[1]) is True
+        orig_err = (
+            lc_err["flux_err"].unmasked.to_value(unit)
+            if hasattr(lc_err["flux_err"], "unmasked") and unit is not None
+            else np.ma.getdata(lc_err["flux_err"])
+        )
+        assert_allclose(orig_err, [3.0, 1.0, 4.0], rtol=1e-12)
+
+    # Integer MaskedColumn flux_err with an incomplete bin and a complete neighbor bin
+    lc_int = LightCurve(
+        time=np.arange(6) / 1024,
+        flux=[1.0, 101.0, 3.0, 4.0, 5.0, 6.0],
+        flux_err=[3.0, 1.0, 4.0, 3.0, 4.0, 5.0],
+    )
+    lc_int["flux_err"] = MaskedColumn(
+        [3, 1, 4, 3, 4, 5],
+        mask=[False, True, False, False, False, False],
+        dtype=int,
+    )
+    with pytest.warns(LightkurveWarning, match=r"`flux_err` was set to NaN in 1 bin\(s\)"):
+        b_int = lc_int.bin(time_bin_size=(3 / 1024) * u.day)
+    assert_allclose(b_int.flux.value, [35.0, 5.0], rtol=1e-12)
+    assert np.isnan(np.ma.getdata(b_int["flux_err"])[0])
+    if hasattr(b_int["flux_err"], "mask"):
+        assert not b_int["flux_err"].mask[0]
+    assert_allclose(np.ma.getdata(b_int["flux_err"])[1], np.sqrt(50.0) / 3.0, rtol=1e-12)
+    # Original integer MaskedColumn dtype, values, and mask must not be mutated
+    assert np.issubdtype(lc_int["flux_err"].dtype, np.integer)
+    assert_array_equal(np.ma.getdata(lc_int["flux_err"]), [3, 1, 4, 3, 4, 5])
+    assert_array_equal(lc_int["flux_err"].mask, [False, True, False, False, False, False])
+
+
+def test_bin_folded_normalized_phase_restored_on_warning_error():
+    """FoldedLightCurve.bin() must restore normalized phase even if LightkurveWarning
+    is promoted to an error during super().bin()."""
+    folded = LightCurve(
+        time=np.arange(3) / 1024,
+        flux=[1.0, 101.0, 3.0],
+        flux_err=[3.0, np.nan, 4.0],
+    ).fold(period=2 * u.day, normalize_phase=True)
+    orig_type = type(folded.time)
+    orig_vals = folded.time.value.copy()
+    orig_unit = folded.time.unit
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LightkurveWarning)
+        with pytest.raises(LightkurveWarning):
+            folded.bin(time_bin_size=0.1 * u.day)
+    assert type(folded.time) is orig_type
+    assert folded.time.unit == orig_unit
+    assert_allclose(folded.time.value, orig_vals, atol=1e-14)
+    assert folded.normalize_phase is True
+    # Subsequent bin() call must still work normally
+    with pytest.warns(LightkurveWarning, match=r"`flux_err` was set to NaN in 1 bin\(s\)"):
+        binned = folded.bin(time_bin_size=0.1 * u.day)
+    assert_allclose(binned.flux.value, [35.0], rtol=1e-12)
+    assert np.isnan(binned.flux_err.value[0])
 
 
 def test_bin_nonfinite_flux_edge_cases_and_fallback():
@@ -928,7 +1024,8 @@ def test_bin_nonfinite_flux_edge_cases_and_fallback():
         flux=[1.0, 101.0, 3.0, 10.0, np.nan, 20.0] * u.mJy,
         flux_err=[3.0, np.nan, 4.0, 3.0, 100.0, 4.0] * u.mJy,
     )
-    b_two = lc_two.bin(time_bin_size=(3 / 1024) * u.day)
+    with pytest.warns(LightkurveWarning, match=r"`flux_err` was set to NaN in 1 bin\(s\)"):
+        b_two = lc_two.bin(time_bin_size=(3 / 1024) * u.day)
     assert_allclose(b_two.flux.to_value(u.mJy), [35.0, 15.0], rtol=1e-12)
     assert np.isnan(b_two.flux_err.to_value(u.mJy)[0])
     assert_allclose(b_two.flux_err.to_value(u.mJy)[1], 2.5, rtol=1e-12)

@@ -1606,7 +1606,8 @@ class LightCurve(TimeSeries):
         is missing, masked, or non-finite, the binned ``flux`` mean is preserved
         without silently dropping photometry, while the binned ``flux_err`` for
         that bin is reported as ``NaN`` because the propagated uncertainty of
-        that mean is undetermined.
+        that mean is undetermined (a :class:`~lightkurve.LightkurveWarning` is
+        emitted when this occurs).
         If no finite uncertainties exist anywhere in the light curve, the
         binned curve falls back to the standard deviation (``nanstd``) of the
         finite, unmasked flux values in each bin.
@@ -1757,14 +1758,23 @@ class LightCurve(TimeSeries):
             lc_for_bin = self
             flux_for_fallback = self.flux
             valid_flux = None
+            incomplete_err_bins = 0
             if is_mean_agg:
                 if hasattr(self.flux, "mask"):
-                    flux_mask = np.asarray(self.flux.mask, dtype=bool)
-                    valid_flux = np.asarray(
-                        (~self.flux.mask & np.isfinite(self.flux)).filled(False),
-                        dtype=bool,
+                    flux_mask = np.broadcast_to(
+                        np.asarray(self.flux.mask, dtype=bool), self.flux.shape
                     )
-                    unmasked_inf = ~flux_mask & np.isinf(self.flux.unmasked)
+                    flux_data = (
+                        self.flux.unmasked
+                        if hasattr(self.flux, "unmasked")
+                        else np.ma.getdata(self.flux)
+                    )
+                    valid_flux = np.asarray(
+                        ~flux_mask & np.isfinite(flux_data), dtype=bool
+                    )
+                    unmasked_inf = np.asarray(
+                        ~flux_mask & np.isinf(flux_data), dtype=bool
+                    )
                 else:
                     valid_flux = np.isfinite(self.flux)
                     unmasked_inf = np.isinf(self.flux)
@@ -1800,11 +1810,17 @@ class LightCurve(TimeSeries):
                 # sample sets consistent without mutating `self`.
                 if is_mean_agg:
                     if hasattr(self.flux_err, "mask"):
+                        err_mask = np.broadcast_to(
+                            np.asarray(self.flux_err.mask, dtype=bool),
+                            self.flux_err.shape,
+                        )
+                        err_data = (
+                            self.flux_err.unmasked
+                            if hasattr(self.flux_err, "unmasked")
+                            else np.ma.getdata(self.flux_err)
+                        )
                         valid_err = np.asarray(
-                            (~self.flux_err.mask & np.isfinite(self.flux_err)).filled(
-                                False
-                            ),
-                            dtype=bool,
+                            ~err_mask & np.isfinite(err_data), dtype=bool
                         )
                     else:
                         valid_err = np.isfinite(self.flux_err)
@@ -1815,6 +1831,8 @@ class LightCurve(TimeSeries):
                         else:
                             flux_err_for_bin = self.flux_err.astype(float, copy=True)
                             flux_err_for_bin[~valid_flux] = np.nan
+                    if not np.issubdtype(flux_err_for_bin.dtype, np.floating):
+                        flux_err_for_bin = flux_err_for_bin.astype(float, copy=True)
                     incomplete = valid_flux & ~valid_err
 
                 ts_err = aggregate_downsample(
@@ -1853,9 +1871,15 @@ class LightCurve(TimeSeries):
                             np.isfinite(inc_vals) & (inc_vals > 0), dtype=bool
                         )
                     if np.any(inc_mask):
+                        incomplete_err_bins = int(np.count_nonzero(inc_mask))
                         if hasattr(binned_err, "mask"):
                             binned_err = binned_err.copy()
-                            binned_err.unmasked[inc_mask] = np.nan
+                            err_data = (
+                                binned_err.unmasked
+                                if hasattr(binned_err, "unmasked")
+                                else np.ma.getdata(binned_err)
+                            )
+                            err_data[inc_mask] = np.nan
                             binned_err.mask[inc_mask] = False
                         else:
                             binned_err = binned_err.astype(float, copy=True)
@@ -1873,6 +1897,14 @@ class LightCurve(TimeSeries):
                     aggregate_func=nanstd,
                 )
                 ts["flux_err"] = ts_err["flux"]
+
+        if incomplete_err_bins > 0:
+            warnings.warn(
+                f"`flux_err` was set to NaN in {incomplete_err_bins} bin(s) because "
+                "at least one contributing finite flux value had a missing, masked, "
+                "or non-finite `flux_err`.",
+                LightkurveWarning,
+            )
 
         # Prepare a LightCurve object by ensuring there is a time column
         ts._required_columns = []
@@ -3656,48 +3688,51 @@ class FoldedLightCurve(LightCurve):
         if self.normalize_phase == True:
             self._replace_normalized_phase()
 
-        if time_bin_start is None:
-            time_bin_start = self.time[0]
-        if isinstance(time_bin_start, list):
-            time_bin_start = time_bin_start[0]
-            warnings.warn(
-                "FoldedLightCurve does not support lists for time_bin_start. Using the first value."
-            )
-        if isinstance(time_bin_start, Quantity):
-            if time_bin_start.unit == u.dimensionless_unscaled:
-                time_bin_start = time_bin_start.value * self.period
-        if np.isscalar(time_bin_start):
-            time_bin_start = time_bin_start * u.day
+        try:
+            if time_bin_start is None:
+                time_bin_start = self.time[0]
+            if isinstance(time_bin_start, list):
+                time_bin_start = time_bin_start[0]
+                warnings.warn(
+                    "FoldedLightCurve does not support lists for time_bin_start. Using the first value."
+                )
+            if isinstance(time_bin_start, Quantity):
+                if time_bin_start.unit == u.dimensionless_unscaled:
+                    time_bin_start = time_bin_start.value * self.period
+            if np.isscalar(time_bin_start):
+                time_bin_start = time_bin_start * u.day
 
-        if time_bin_size != None:
-            if np.isscalar(time_bin_size):
-                if self.normalize_phase == True:
-                    time_bin_size = time_bin_size * u.dimensionless_unscaled
-                else:
-                    time_bin_size = time_bin_size * u.day
-            if isinstance(time_bin_size, Quantity):
-                if time_bin_size.unit == u.dimensionless_unscaled:
-                    time_bin_size = time_bin_size.value * self.period
-
-        if bins != None:
-            # parent bin(bins=###) assumes time has format 'mjd', so does not work for phase data
-            # AttributeError: 'TimeDelta' object has no attribute 'mjd'
-            # So we directly compute the time_bin_size if the number of bins is provided
             if time_bin_size != None:
-                raise ValueError("Can not specify both 'bins' and 'time_bin_size'")
-            if time_bin_start != self.time[0]:
-                time_bin_size = (np.nanmax(self.time) - time_bin_start).to("day") / bins
-            else:
-                time_bin_size = self.period / bins
+                if np.isscalar(time_bin_size):
+                    if self.normalize_phase == True:
+                        time_bin_size = time_bin_size * u.dimensionless_unscaled
+                    else:
+                        time_bin_size = time_bin_size * u.day
+                if isinstance(time_bin_size, Quantity):
+                    if time_bin_size.unit == u.dimensionless_unscaled:
+                        time_bin_size = time_bin_size.value * self.period
 
-        result = super().bin(
-            time_bin_size=time_bin_size,
-            time_bin_start=time_bin_start,
-            aggregate_func=aggregate_func,
-        )
+            if bins != None:
+                # parent bin(bins=###) assumes time has format 'mjd', so does not work for phase data
+                # AttributeError: 'TimeDelta' object has no attribute 'mjd'
+                # So we directly compute the time_bin_size if the number of bins is provided
+                if time_bin_size != None:
+                    raise ValueError("Can not specify both 'bins' and 'time_bin_size'")
+                if time_bin_start != self.time[0]:
+                    time_bin_size = (np.nanmax(self.time) - time_bin_start).to("day") / bins
+                else:
+                    time_bin_size = self.period / bins
+
+            result = super().bin(
+                time_bin_size=time_bin_size,
+                time_bin_start=time_bin_start,
+                aggregate_func=aggregate_func,
+            )
+        finally:
+            if self.normalize_phase == True:
+                self._restore_normalized_phase()
 
         if self.normalize_phase == True:
-            self._restore_normalized_phase()
             result._restore_normalized_phase()
 
         return result

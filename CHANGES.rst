@@ -7,6 +7,10 @@
   frequency grid [#1568]
 - Added basic tests for ``ls_methods`` in ``Periodogram``, ``nifty-ls`` support and made ``nifty_ls`` an explicit optional dependency [#1576]
 - Added io for the TARS HLSP [#1587, #1591]
+- Fixed ``LightCurve.bin()`` and ``rmse()`` to propagate the uncertainty of the bin mean
+  (``sqrt(sum(sigma_i**2)) / N`` instead of the unscaled RMS), aligned non-finite/masked
+  ``flux`` and ``flux_err`` handling, and emitted a ``LightkurveWarning`` when incomplete
+  ``flux_err`` values yield ``NaN`` binned errors. [#1609, #1617]
 
 2.6.0 (2026-04-16)
 =====================
