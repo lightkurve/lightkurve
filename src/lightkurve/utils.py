@@ -788,7 +788,7 @@ def _query_solar_system_objects(
             else:
                 df = pd.concat([df, res])
     if df is not None:
-        df.reset_index(drop=True)
+        df = df.reset_index(drop=True)
     return df
 
 
