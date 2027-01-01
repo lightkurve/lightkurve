@@ -45,6 +45,7 @@ def test_bokeh_import_error(caplog):
 def test_malformed_notebook_url():
     """Test if malformed notebook_urls raise proper exceptions."""
     import bokeh
+    pytest.importorskip("IPython")
 
     tpf = TessTargetPixelFile(example_tpf)
     with pytest.raises(ValueError) as exc:
