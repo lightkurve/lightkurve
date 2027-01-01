@@ -390,6 +390,8 @@ class SearchResult(object):
                   This mask is not recommended.
 
             See the :class:`KeplerQualityFlags <lightkurve.utils.KeplerQualityFlags>` or :class:`TessQualityFlags <lightkurve.utils.TessQualityFlags>` class for details on the bitmasks.
+            For QLP light curves, "hard" and "hardest" also reject QLP-specific flags.
+            See :func:`~lightkurve.io.qlp.read_qlp_lightcurve`.
         download_dir : str, optional
             Location where the data files will be stored.
             If `None` is passed, the value from `cache_dir` configuration parameter is used,
@@ -465,6 +467,8 @@ class SearchResult(object):
                   This mask is not recommended.
 
             See the :class:`KeplerQualityFlags <lightkurve.utils.KeplerQualityFlags>` or :class:`TessQualityFlags <lightkurve.utils.TessQualityFlags>` class for details on the bitmasks.
+            For QLP light curves, "hard" and "hardest" also reject QLP-specific flags.
+            See :func:`~lightkurve.io.qlp.read_qlp_lightcurve`.
         download_dir : str, optional
             Location where the data files will be stored.
             If `None` is passed, the value from `cache_dir` configuration parameter is used,

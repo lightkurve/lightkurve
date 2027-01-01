@@ -51,15 +51,15 @@ def test_qlp(url, flux_err_colname_expected, qlp_low_precision_bitmask):
 
 @pytest.mark.parametrize("quality_bitmask", ["default", "hard", "hardest"])
 @pytest.mark.parametrize(
-    "sector, qlp_bits", [
-        (55, [2**12]),
-        (56, [2**30]),
-        (93, [2**30]),
-        (94, [2**30, 2**29]),  # TGLC background outlier flag added in sector 94
+    "sector, rejected, kept", [
+        (55, [2**12], [2**29, 2**30]),
+        (56, [2**30], [2**29]),
+        (93, [2**30], [2**29]),
+        (94, [2**30, 2**29], []),  # TGLC background outlier flag added in sector 94
     ])
-def test_qlp_specific_quality_flags(tmp_path, sector, qlp_bits, quality_bitmask):
+def test_qlp_specific_quality_flags(tmp_path, sector, rejected, kept, quality_bitmask):
     """Are QLP-specific flags rejected by "hard" / "hardest", but not "default"? [#1606]"""
-    quality = np.array([0] + qlp_bits, dtype="int32")
+    quality = np.array([0] + kept + rejected, dtype="int32")
     ones = np.ones(len(quality))
     err_col = "DET_FLUX_ERR" if sector >= 56 else "KSPSAP_FLUX_ERR"
     hdu = fits.BinTableHDU.from_columns([
@@ -74,7 +74,7 @@ def test_qlp_specific_quality_flags(tmp_path, sector, qlp_bits, quality_bitmask)
     fits.HDUList([primary, hdu]).writeto(path)
 
     lc = read_qlp_lightcurve(str(path), quality_bitmask=quality_bitmask)
-    expected = quality if quality_bitmask == "default" else [0]
+    expected = quality if quality_bitmask == "default" else [0] + kept
     assert_array_equal(lc["quality"], expected)
 
 

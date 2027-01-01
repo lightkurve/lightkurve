@@ -62,6 +62,8 @@ def read(path_or_url, **kwargs):
               This mask is not recommended.
 
         See the :class:`KeplerQualityFlags <lightkurve.utils.KeplerQualityFlags>` or :class:`TessQualityFlags <lightkurve.utils.TessQualityFlags>` class for details on the bitmasks.
+        For QLP light curves, "hard" and "hardest" also reject QLP-specific flags.
+        See :func:`~lightkurve.io.qlp.read_qlp_lightcurve`.
     flux_column : str, optional
         (Applicable to LightCurve products only) The column in the FITS file to be read as `flux`. Defaults to 'pdcsap_flux'.
         Typically 'pdcsap_flux' or 'sap_flux'.
