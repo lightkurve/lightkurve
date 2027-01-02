@@ -7,6 +7,8 @@
   frequency grid [#1568]
 - Added basic tests for ``ls_methods`` in ``Periodogram``, ``nifty-ls`` support and made ``nifty_ls`` an explicit optional dependency [#1576]
 - Added io for the TARS HLSP [#1587, #1591]
+- QLP light curves: ``quality_bitmask`` "hard" and "hardest" now also reject cadences with the
+  TGLC background outlier flag (bit 30) in sectors 94+ [#1606]
 
 2.6.0 (2026-04-16)
 =====================

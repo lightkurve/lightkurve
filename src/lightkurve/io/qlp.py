@@ -39,11 +39,13 @@ def read_qlp_lightcurve(filename, flux_column="sap_flux", flux_err_column=None, 
             * "default": cadences with severe quality issues will be ignored.
             * "hard": more conservative choice of flags to ignore.
               This is known to remove good data.
-            * "hardest": removes all data that has been flagged.
+            * "hardest": removes all data with any standard TESS flag.
               This mask is not recommended.
 
         QLP-specific "Low precision points" (bit 13 in sectors 1-55, bit 31 in sectors 56+)
-        is included in "hard" and "hardest" bitmasks.
+        and "TGLC background outlier" (bit 30 in sectors 94+) are included in
+        "hard" and "hardest" bitmasks, but not in "default". Consider using "hard"
+        for transit searches, as low precision points can mimic transits.
 
         See the `~lightkurve.utils.TessQualityFlags` class for details on the bitmasks.
     """
@@ -63,13 +65,17 @@ def read_qlp_lightcurve(filename, flux_column="sap_flux", flux_err_column=None, 
     )
     # QLP-specific quality_bitmask handling
     if quality_bitmask in ["hardest", "hard"]:
-        if lc.meta.get("SECTOR", 0) >= 56:
-            qlp_low_precision_bitmask = 2 ** 30
+        sector = lc.meta.get("SECTOR", 0)
+        if sector >= 56:
+            qlp_bitmask = 2 ** 30  # low precision points
         else:
             # https://archive.stsci.edu/hlsps/qlp/hlsp_qlp_tess_ffi_all_tess_v1_data-prod-desc.pdf
-            qlp_low_precision_bitmask = 2 ** 12
+            qlp_bitmask = 2 ** 12  # low precision points
+        if sector >= 94:
+            # TGLC background outlier, see https://tess.mit.edu/qlp/
+            qlp_bitmask |= 2 ** 29
         q_mask2 = TessQualityFlags.create_quality_mask(
-            quality_array=lc["quality"], bitmask=qlp_low_precision_bitmask)
+            quality_array=lc["quality"], bitmask=qlp_bitmask)
         quality_mask = quality_mask & q_mask2
     lc = lc[quality_mask]
 
