@@ -293,15 +293,24 @@ class KeplerPRF(object):
 
     def plot(self, *params, **kwargs):
         pflux = self.evaluate(*params)
+        left, right = self.column, self.column + self.shape[1]
+        bottom, top = self.row, self.row + self.shape[0]
+        # KeplerPRF.evaluate takes scale_col and scale_row as its 4th and 5th
+        # positional arguments. Express the axes in the unscaled PRF coordinates.
+        scale_col = params[3] if len(params) > 3 else 1.0
+        scale_row = params[4] if len(params) > 4 else 1.0
+        if scale_col != 1.0:
+            center_col = params[0]
+            left = center_col + (left - center_col) * scale_col
+            right = center_col + (right - center_col) * scale_col
+        if scale_row != 1.0:
+            center_row = params[1]
+            bottom = center_row + (bottom - center_row) * scale_row
+            top = center_row + (top - center_row) * scale_row
         plot_image(
             pflux,
             title="Kepler PRF Model, Channel: {}".format(self.channel),
-            extent=(
-                self.column,
-                self.column + self.shape[1],
-                self.row,
-                self.row + self.shape[0],
-            ),
+            extent=(left, right, bottom, top),
             **kwargs
         )
 
